@@ -50,5 +50,13 @@ class ShiftStore(context: Context) {
         ).apply()
     }
 
+    fun alarmGroupEnabled(): Boolean {
+        return prefs.getBoolean("alarm_group_enabled", true)
+    }
+
+    fun setAlarmGroupEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean("alarm_group_enabled", enabled).apply()
+    }
+
     fun scheduler(): ShiftScheduler = ShiftScheduler(startDate(), pattern(), overrides())
 }

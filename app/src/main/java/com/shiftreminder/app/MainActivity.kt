@@ -1,12 +1,14 @@
 package com.shiftreminder.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.Settings
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
@@ -94,11 +96,18 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun openSystemAlarm(time: LocalTime, message: String) {
-        startActivity(Intent(AlarmClock.ACTION_SET_ALARM).apply {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
             putExtra(AlarmClock.EXTRA_HOUR, time.hour)
             putExtra(AlarmClock.EXTRA_MINUTES, time.minute)
             putExtra(AlarmClock.EXTRA_MESSAGE, message)
-        })
+        }
+        try {
+            startActivity(intent)
+        } catch (error: ActivityNotFoundException) {
+            Toast.makeText(this, "未找到系统闹钟应用", Toast.LENGTH_SHORT).show()
+        } catch (error: SecurityException) {
+            Toast.makeText(this, "系统不允许打开闹钟设置", Toast.LENGTH_SHORT).show()
+        }
     }
 }
 
@@ -124,6 +133,7 @@ fun ShiftReminderApp(
     var refreshKey by remember { mutableIntStateOf(0) }
     var visibleMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var alarmGroupEnabled by remember { mutableStateOf(store.alarmGroupEnabled()) }
     val scheduler = remember(refreshKey) { store.scheduler() }
     val entries = remember(refreshKey, visibleMonth) {
         scheduler.range(visibleMonth.atDay(1), visibleMonth.lengthOfMonth())
@@ -166,6 +176,11 @@ fun ShiftReminderApp(
                 )
                 AppTab.ALARM -> AlarmPage(
                     entry = selectedEntry,
+                    groupEnabled = alarmGroupEnabled,
+                    onGroupEnabledChange = {
+                        alarmGroupEnabled = it
+                        store.setAlarmGroupEnabled(it)
+                    },
                     onSetSystemAlarm = onSetSystemAlarm
                 )
             }
@@ -242,6 +257,8 @@ private fun ReminderPage(
 @Composable
 private fun AlarmPage(
     entry: ShiftEntry,
+    groupEnabled: Boolean,
+    onGroupEnabledChange: (Boolean) -> Unit,
     onSetSystemAlarm: (LocalTime, String) -> Unit
 ) {
     val wakeAlarm = wakeAlarmFor(entry)
@@ -252,35 +269,16 @@ private fun AlarmPage(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            Card(
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "闹钟提醒",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color(0xFF102033)
-                    )
-                    Text(
-                        text = "当前匹配：${entry.date.format(dateFormatter)} ${entry.type.label} ${entry.type.timeText()}",
-                        color = Color(0xFF344054)
-                    )
-                    Text(
-                        text = "闹钟时间根据排班自动计算，点击后会交给系统闹钟保存。",
-                        color = Color(0xFF667085)
-                    )
-                }
-            }
+            AlarmGroupCard(
+                entry = entry,
+                groupEnabled = groupEnabled,
+                onGroupEnabledChange = onGroupEnabledChange
+            )
         }
         item {
             AlarmCard(
                 suggestion = wakeAlarm,
+                enabled = groupEnabled,
                 color = Color(0xFF1D4E89),
                 onSetSystemAlarm = onSetSystemAlarm
             )
@@ -288,6 +286,7 @@ private fun AlarmPage(
         item {
             AlarmCard(
                 suggestion = punchAlarm,
+                enabled = groupEnabled,
                 color = Color(0xFF168A6A),
                 onSetSystemAlarm = onSetSystemAlarm
             )
@@ -296,8 +295,62 @@ private fun AlarmPage(
 }
 
 @Composable
+private fun AlarmGroupCard(
+    entry: ShiftEntry,
+    groupEnabled: Boolean,
+    onGroupEnabledChange: (Boolean) -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(8.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+    ) {
+        Column(
+            modifier = Modifier.padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "本班闹钟组",
+                style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFF102033)
+            )
+            Text(
+                text = "匹配：${entry.date.format(dateFormatter)} ${entry.type.label} ${entry.type.timeText()}",
+                color = Color(0xFF344054)
+            )
+            Text(
+                text = if (groupEnabled) "状态：已开启" else "状态：已关闭",
+                color = if (groupEnabled) Color(0xFF168A6A) else Color(0xFF8A94A6),
+                fontWeight = FontWeight.Bold
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    modifier = Modifier.weight(1f),
+                    onClick = { onGroupEnabledChange(true) },
+                    enabled = !groupEnabled
+                ) {
+                    Text("批量开启")
+                }
+                OutlinedButton(
+                    modifier = Modifier.weight(1f),
+                    onClick = { onGroupEnabledChange(false) },
+                    enabled = groupEnabled
+                ) {
+                    Text("批量关闭")
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun AlarmCard(
     suggestion: AlarmSuggestion,
+    enabled: Boolean,
     color: Color,
     onSetSystemAlarm: (LocalTime, String) -> Unit
 ) {
@@ -327,7 +380,7 @@ private fun AlarmCard(
                     text = suggestion.time?.let {
                         "${it.toLocalDate().format(dateFormatter)} ${it.toLocalTime().format(timeFormatter)}"
                     } ?: "休息日暂无闹钟",
-                    color = color,
+                    color = if (enabled) color else Color(0xFF8A94A6),
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.headlineSmall
                 )
@@ -342,11 +395,11 @@ private fun AlarmCard(
                         onSetSystemAlarm(it.toLocalTime(), suggestion.message)
                     }
                 },
-                enabled = suggestion.time != null,
+                enabled = enabled && suggestion.time != null,
                 colors = ButtonDefaults.buttonColors(containerColor = color),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Text("设置")
+                Text("手动设置")
             }
         }
     }

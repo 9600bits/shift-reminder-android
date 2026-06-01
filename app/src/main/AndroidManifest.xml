@@ -29,10 +29,6 @@
             android:exported="false" />
 
         <receiver
-            android:name=".AlarmGroupReceiver"
-            android:exported="false" />
-
-        <receiver
             android:name=".BootReceiver"
             android:enabled="true"
             android:exported="false">

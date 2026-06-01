@@ -82,9 +82,6 @@ class MainActivity : ComponentActivity() {
                     store = store,
                     onReschedule = { ReminderScheduler(this).scheduleNextThirtyDays() },
                     onOpenExactAlarmSettings = { openExactAlarmSettings() },
-                    onApplyAlarmGroup = { entry, items, itemIds, enabled ->
-                        applyAlarmGroup(entry, items, itemIds, enabled)
-                    },
                     onSetSystemAlarm = { time, message -> openSystemAlarm(time, message) },
                     onSyncCalendarMonth = { entries, month -> syncCalendarMonth(entries, month) },
                     onDeleteCalendarMonth = { month -> deleteCalendarMonth(month) }
@@ -104,22 +101,6 @@ class MainActivity : ComponentActivity() {
             startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
                 data = Uri.parse("package:$packageName")
             })
-        }
-    }
-
-    private fun applyAlarmGroup(
-        entry: ShiftEntry,
-        items: List<AlarmItem>,
-        itemIds: List<String>,
-        enabled: Boolean
-    ) {
-        val scheduler = ShiftAlarmScheduler(this)
-        if (enabled) {
-            scheduler.scheduleGroup(entry, items)
-            Toast.makeText(this, "已批量开启本班闹钟组", Toast.LENGTH_SHORT).show()
-        } else {
-            scheduler.cancelGroup(entry, itemIds)
-            Toast.makeText(this, "已批量关闭本班闹钟组", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -185,7 +166,6 @@ fun ShiftReminderApp(
     store: ShiftStore,
     onReschedule: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
-    onApplyAlarmGroup: (ShiftEntry, List<AlarmItem>, List<String>, Boolean) -> Unit,
     onSetSystemAlarm: (LocalTime, String) -> Unit,
     onSyncCalendarMonth: (List<ShiftEntry>, YearMonth) -> String,
     onDeleteCalendarMonth: (YearMonth) -> String
@@ -194,7 +174,6 @@ fun ShiftReminderApp(
     var refreshKey by remember { mutableIntStateOf(0) }
     var visibleMonth by remember { mutableStateOf(YearMonth.now()) }
     var selectedDate by remember { mutableStateOf(LocalDate.now()) }
-    var alarmGroupEnabled by remember { mutableStateOf(store.alarmGroupEnabled()) }
     val scheduler = remember(refreshKey) { store.scheduler() }
     val entries = remember(refreshKey, visibleMonth) {
         scheduler.range(visibleMonth.atDay(1), visibleMonth.lengthOfMonth())
@@ -238,12 +217,6 @@ fun ShiftReminderApp(
                 AppTab.ALARM -> AlarmPage(
                     store = store,
                     entry = selectedEntry,
-                    groupEnabled = alarmGroupEnabled,
-                    onGroupEnabledChange = { items, itemIds, enabled ->
-                        alarmGroupEnabled = enabled
-                        store.setAlarmGroupEnabled(enabled)
-                        onApplyAlarmGroup(selectedEntry, items, itemIds, enabled)
-                    },
                     onSetSystemAlarm = onSetSystemAlarm
                 )
                 AppTab.CALENDAR -> CalendarPage(
@@ -327,8 +300,6 @@ private fun ReminderPage(
 private fun AlarmPage(
     store: ShiftStore,
     entry: ShiftEntry,
-    groupEnabled: Boolean,
-    onGroupEnabledChange: (List<AlarmItem>, List<String>, Boolean) -> Unit,
     onSetSystemAlarm: (LocalTime, String) -> Unit
 ) {
     val defaultWakeTime = defaultWakeAlarmTime(entry)
@@ -345,17 +316,6 @@ private fun AlarmPage(
         )
     }
     val hasShift = entry.type != ShiftType.REST
-    val fixedDrafts = listOf(
-        AlarmDraft("wake", "起床闹钟", wakeInput, false),
-        AlarmDraft("punch", "打卡闹钟", punchInput, false)
-    )
-    val allDrafts = fixedDrafts + customDrafts
-    val validItems = allDrafts.mapNotNull { draft ->
-        val parsed = parseTimeInput(draft.timeText)
-        if (parsed != null && draft.title.isNotBlank()) AlarmItem(draft.id, draft.title, parsed) else null
-    }
-    val allItemIds = allDrafts.map { it.id }
-    val canEnable = hasShift && validItems.size == allDrafts.size && validItems.isNotEmpty()
 
     fun persistCustom(next: List<AlarmDraft>) {
         val validCustomItems = next.mapNotNull { draft ->
@@ -370,10 +330,8 @@ private fun AlarmPage(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            AlarmGroupCard(
+            AlarmHeaderCard(
                 entry = entry,
-                groupEnabled = groupEnabled,
-                canEnable = canEnable,
                 onAdd = {
                     val next = customDrafts + AlarmDraft(
                         id = "custom_${System.currentTimeMillis()}",
@@ -383,16 +341,14 @@ private fun AlarmPage(
                     )
                     customDrafts = next
                     persistCustom(next)
-                },
-                onEnable = { onGroupEnabledChange(validItems, allItemIds, true) },
-                onDisable = { onGroupEnabledChange(validItems, allItemIds, false) }
+                }
             )
         }
         item {
             EditableAlarmCard(
                 title = "起床闹钟",
                 input = wakeInput,
-                enabled = groupEnabled && hasShift,
+                enabled = hasShift,
                 removable = false,
                 color = Color(0xFF1D4E89),
                 onTitleChange = {},
@@ -409,7 +365,7 @@ private fun AlarmPage(
             EditableAlarmCard(
                 title = "打卡闹钟",
                 input = punchInput,
-                enabled = groupEnabled && hasShift,
+                enabled = hasShift,
                 removable = false,
                 color = Color(0xFF168A6A),
                 onTitleChange = {},
@@ -426,7 +382,7 @@ private fun AlarmPage(
             EditableAlarmCard(
                 title = draft.title,
                 input = draft.timeText,
-                enabled = groupEnabled && hasShift,
+                enabled = hasShift,
                 removable = true,
                 color = Color(0xFF6C4AB6),
                 onTitleChange = { nextTitle ->
@@ -457,13 +413,9 @@ private fun AlarmPage(
 }
 
 @Composable
-private fun AlarmGroupCard(
+private fun AlarmHeaderCard(
     entry: ShiftEntry,
-    groupEnabled: Boolean,
-    canEnable: Boolean,
-    onAdd: () -> Unit,
-    onEnable: () -> Unit,
-    onDisable: () -> Unit
+    onAdd: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(8.dp),
@@ -485,30 +437,10 @@ private fun AlarmGroupCard(
                 color = Color(0xFF344054)
             )
             Text(
-                text = if (groupEnabled) "状态：已开启" else "状态：已关闭",
-                color = if (groupEnabled) Color(0xFF168A6A) else Color(0xFF8A94A6),
-                fontWeight = FontWeight.Bold
+                text = "只保留添加系统闹钟入口，不再使用 App 内部闹钟提醒。",
+                color = Color(0xFF667085)
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Button(
-                    modifier = Modifier.weight(1f),
-                    onClick = onEnable,
-                    enabled = canEnable
-                ) {
-                    Text("批量开启")
-                }
-                OutlinedButton(
-                    modifier = Modifier.weight(1f),
-                    onClick = onDisable,
-                    enabled = groupEnabled
-                ) {
-                    Text("批量关闭")
-                }
-            }
-            OutlinedButton(
+            Button(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onAdd,
                 enabled = entry.type != ShiftType.REST

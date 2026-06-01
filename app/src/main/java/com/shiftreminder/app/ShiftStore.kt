@@ -107,6 +107,32 @@ class ShiftStore(context: Context) {
         prefs.edit().putString("custom_alarms_${type.name}", saved).apply()
     }
 
+    fun calendarEventRefs(): List<CalendarEventRef> {
+        val saved = prefs.getString("calendar_event_refs", null).orEmpty()
+        if (saved.isBlank()) return emptyList()
+        return saved.split("|").mapNotNull { item ->
+            val parts = item.split("=")
+            if (parts.size != 2) return@mapNotNull null
+            val id = parts[0].toLongOrNull() ?: return@mapNotNull null
+            val date = runCatching { LocalDate.parse(parts[1]) }.getOrNull() ?: return@mapNotNull null
+            CalendarEventRef(id, date)
+        }
+    }
+
+    fun addCalendarEventRefs(refs: List<CalendarEventRef>) {
+        val merged = (calendarEventRefs() + refs).distinctBy { it.id }
+        setCalendarEventRefs(merged)
+    }
+
+    fun removeCalendarEventRefs(ids: Set<Long>) {
+        setCalendarEventRefs(calendarEventRefs().filterNot { it.id in ids })
+    }
+
+    private fun setCalendarEventRefs(refs: List<CalendarEventRef>) {
+        val saved = refs.joinToString("|") { "${it.id}=${it.date}" }
+        prefs.edit().putString("calendar_event_refs", saved).apply()
+    }
+
     private fun encode(value: String): String {
         return URLEncoder.encode(value, StandardCharsets.UTF_8.name())
     }

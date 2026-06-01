@@ -1,10 +1,12 @@
 package com.shiftreminder.app
 
 import android.Manifest
+import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.provider.AlarmClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
@@ -60,6 +62,13 @@ class MainActivity : ComponentActivity() {
     ) {
         ReminderScheduler(this).scheduleNextThirtyDays()
     }
+    private val calendarPermission = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { result ->
+        val granted = result[Manifest.permission.READ_CALENDAR] == true &&
+            result[Manifest.permission.WRITE_CALENDAR] == true
+        Toast.makeText(this, if (granted) "日历权限已允许" else "需要日历权限才能同步", Toast.LENGTH_SHORT).show()
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,7 +84,10 @@ class MainActivity : ComponentActivity() {
                     onOpenExactAlarmSettings = { openExactAlarmSettings() },
                     onApplyAlarmGroup = { entry, items, itemIds, enabled ->
                         applyAlarmGroup(entry, items, itemIds, enabled)
-                    }
+                    },
+                    onSetSystemAlarm = { time, message -> openSystemAlarm(time, message) },
+                    onSyncCalendarMonth = { entries, month -> syncCalendarMonth(entries, month) },
+                    onDeleteCalendarMonth = { month -> deleteCalendarMonth(month) }
                 )
             }
         }
@@ -110,11 +122,55 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "已批量关闭本班闹钟组", Toast.LENGTH_SHORT).show()
         }
     }
+
+    private fun openSystemAlarm(time: LocalTime, message: String) {
+        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
+            putExtra(AlarmClock.EXTRA_HOUR, time.hour)
+            putExtra(AlarmClock.EXTRA_MINUTES, time.minute)
+            putExtra(AlarmClock.EXTRA_MESSAGE, message)
+        }
+        try {
+            startActivity(intent)
+        } catch (error: ActivityNotFoundException) {
+            Toast.makeText(this, "未找到系统闹钟应用", Toast.LENGTH_SHORT).show()
+        } catch (error: SecurityException) {
+            Toast.makeText(this, "系统不允许打开闹钟设置", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun syncCalendarMonth(entries: List<ShiftEntry>, month: YearMonth): String {
+        if (!ensureCalendarPermissions()) return "已请求日历权限，请允许后再点一次同步"
+        val result = CalendarSyncManager(this).syncMonth(entries, month)
+        Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+        return result.message
+    }
+
+    private fun deleteCalendarMonth(month: YearMonth): String {
+        if (!ensureCalendarPermissions()) return "已请求日历权限，请允许后再点一次删除"
+        val result = CalendarSyncManager(this).deleteMonth(month)
+        Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
+        return result.message
+    }
+
+    private fun ensureCalendarPermissions(): Boolean {
+        val hasPermission = checkSelfPermission(Manifest.permission.READ_CALENDAR) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
+            checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == android.content.pm.PackageManager.PERMISSION_GRANTED
+        if (!hasPermission) {
+            calendarPermission.launch(
+                arrayOf(
+                    Manifest.permission.READ_CALENDAR,
+                    Manifest.permission.WRITE_CALENDAR
+                )
+            )
+        }
+        return hasPermission
+    }
 }
 
 private enum class AppTab(val label: String) {
     REMINDER("提醒"),
-    ALARM("闹钟")
+    ALARM("闹钟"),
+    CALENDAR("日历")
 }
 
 private data class AlarmDraft(
@@ -129,7 +185,10 @@ fun ShiftReminderApp(
     store: ShiftStore,
     onReschedule: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
-    onApplyAlarmGroup: (ShiftEntry, List<AlarmItem>, List<String>, Boolean) -> Unit
+    onApplyAlarmGroup: (ShiftEntry, List<AlarmItem>, List<String>, Boolean) -> Unit,
+    onSetSystemAlarm: (LocalTime, String) -> Unit,
+    onSyncCalendarMonth: (List<ShiftEntry>, YearMonth) -> String,
+    onDeleteCalendarMonth: (YearMonth) -> String
 ) {
     var selectedTab by remember { mutableStateOf(AppTab.REMINDER) }
     var refreshKey by remember { mutableIntStateOf(0) }
@@ -184,7 +243,14 @@ fun ShiftReminderApp(
                         alarmGroupEnabled = enabled
                         store.setAlarmGroupEnabled(enabled)
                         onApplyAlarmGroup(selectedEntry, items, itemIds, enabled)
-                    }
+                    },
+                    onSetSystemAlarm = onSetSystemAlarm
+                )
+                AppTab.CALENDAR -> CalendarPage(
+                    entries = entries,
+                    visibleMonth = visibleMonth,
+                    onSyncCalendarMonth = onSyncCalendarMonth,
+                    onDeleteCalendarMonth = onDeleteCalendarMonth
                 )
             }
 
@@ -262,7 +328,8 @@ private fun AlarmPage(
     store: ShiftStore,
     entry: ShiftEntry,
     groupEnabled: Boolean,
-    onGroupEnabledChange: (List<AlarmItem>, List<String>, Boolean) -> Unit
+    onGroupEnabledChange: (List<AlarmItem>, List<String>, Boolean) -> Unit,
+    onSetSystemAlarm: (LocalTime, String) -> Unit
 ) {
     val defaultWakeTime = defaultWakeAlarmTime(entry)
     val defaultPunchTime = defaultPunchAlarmTime(entry)
@@ -332,6 +399,9 @@ private fun AlarmPage(
                 onInputChange = {
                     wakeInput = it
                     parseTimeInput(it)?.let { parsed -> store.setWakeAlarmTime(entry.type, parsed) }
+                },
+                onAddSystemAlarm = {
+                    parseTimeInput(wakeInput)?.let { onSetSystemAlarm(it, "${entry.type.label} 起床闹钟") }
                 }
             )
         }
@@ -346,6 +416,9 @@ private fun AlarmPage(
                 onInputChange = {
                     punchInput = it
                     parseTimeInput(it)?.let { parsed -> store.setPunchAlarmTime(entry.type, parsed) }
+                },
+                onAddSystemAlarm = {
+                    parseTimeInput(punchInput)?.let { onSetSystemAlarm(it, "${entry.type.label} 打卡闹钟") }
                 }
             )
         }
@@ -369,6 +442,9 @@ private fun AlarmPage(
                     }
                     customDrafts = next
                     persistCustom(next)
+                },
+                onAddSystemAlarm = {
+                    parseTimeInput(draft.timeText)?.let { onSetSystemAlarm(it, draft.title.ifBlank { "倒班闹钟" }) }
                 },
                 onRemove = {
                     val next = customDrafts.filterNot { it.id == draft.id }
@@ -452,6 +528,7 @@ private fun EditableAlarmCard(
     color: Color,
     onTitleChange: (String) -> Unit,
     onInputChange: (String) -> Unit,
+    onAddSystemAlarm: () -> Unit,
     onRemove: () -> Unit = {}
 ) {
     val parsedTime = parseTimeInput(input)
@@ -504,6 +581,14 @@ private fun EditableAlarmCard(
                 singleLine = true,
                 isError = input.isNotBlank() && parsedTime == null
             )
+            Button(
+                onClick = onAddSystemAlarm,
+                enabled = parsedTime != null,
+                colors = ButtonDefaults.buttonColors(containerColor = color),
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Text("添加系统闹钟")
+            }
             if (removable) {
                 OutlinedButton(
                     onClick = onRemove,
@@ -512,6 +597,80 @@ private fun EditableAlarmCard(
                     Text("删除")
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun CalendarPage(
+    entries: List<ShiftEntry>,
+    visibleMonth: YearMonth,
+    onSyncCalendarMonth: (List<ShiftEntry>, YearMonth) -> String,
+    onDeleteCalendarMonth: (YearMonth) -> String
+) {
+    var status by remember { mutableStateOf("尚未同步") }
+    val workDays = entries.count { it.type != ShiftType.REST }
+
+    LazyColumn(
+        contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        item {
+            Card(
+                shape = RoundedCornerShape(8.dp),
+                colors = CardDefaults.cardColors(containerColor = Color.White),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = "系统日历同步",
+                        style = MaterialTheme.typography.headlineSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF102033)
+                    )
+                    Text(
+                        text = "${visibleMonth.year}年${visibleMonth.monthValue}月：${workDays} 个上班日程",
+                        color = Color(0xFF344054)
+                    )
+                    Text(
+                        text = "同步后会写入系统日历，并添加上班前 12 小时提醒。",
+                        color = Color(0xFF667085)
+                    )
+                    Text(
+                        text = "状态：$status",
+                        color = Color(0xFF168A6A),
+                        fontWeight = FontWeight.Bold
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            modifier = Modifier.weight(1f),
+                            onClick = { status = onSyncCalendarMonth(entries, visibleMonth) },
+                            enabled = workDays > 0
+                        ) {
+                            Text("同步本月")
+                        }
+                        OutlinedButton(
+                            modifier = Modifier.weight(1f),
+                            onClick = { status = onDeleteCalendarMonth(visibleMonth) }
+                        ) {
+                            Text("删除本月")
+                        }
+                    }
+                }
+            }
+        }
+        items(entries.filter { it.type != ShiftType.REST }) { entry ->
+            ShiftRow(
+                entry = entry,
+                selected = false,
+                onClick = {}
+            )
         }
     }
 }
@@ -616,21 +775,39 @@ private fun HeaderCard(
 
 @Composable
 private fun MonthSummary(entries: List<ShiftEntry>) {
+    val totalHours = entries.fold(0) { total, entry ->
+        total + when (entry.type) {
+            ShiftType.DAY, ShiftType.NIGHT -> 12
+            ShiftType.ADMIN -> 8
+            ShiftType.REST -> 0
+        }
+    }
     Card(
         shape = RoundedCornerShape(8.dp),
         colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF3FF)),
         elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            SummaryItem("白班", entries.count { it.type == ShiftType.DAY }, ShiftType.DAY)
-            SummaryItem("夜班", entries.count { it.type == ShiftType.NIGHT }, ShiftType.NIGHT)
-            SummaryItem("行政", entries.count { it.type == ShiftType.ADMIN }, ShiftType.ADMIN)
-            SummaryItem("休息", entries.count { it.type == ShiftType.REST }, ShiftType.REST)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                SummaryItem("白班", entries.count { it.type == ShiftType.DAY }, ShiftType.DAY)
+                SummaryItem("夜班", entries.count { it.type == ShiftType.NIGHT }, ShiftType.NIGHT)
+                SummaryItem("行政", entries.count { it.type == ShiftType.ADMIN }, ShiftType.ADMIN)
+                SummaryItem("休息", entries.count { it.type == ShiftType.REST }, ShiftType.REST)
+            }
+            Text(
+                text = "本月工时：${totalHours}小时",
+                color = Color(0xFF102033),
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium
+            )
         }
     }
 }

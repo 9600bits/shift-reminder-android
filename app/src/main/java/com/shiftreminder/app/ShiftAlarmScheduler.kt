@@ -12,7 +12,6 @@ import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import java.time.LocalDateTime
-import java.time.LocalTime
 import java.time.ZoneId
 
 const val alarmGroupChannelId = "shift_alarm_group"
@@ -35,31 +34,29 @@ class ShiftAlarmScheduler(private val context: Context) {
         }
     }
 
-    fun scheduleGroup(entry: ShiftEntry, wakeTime: LocalTime?, punchTime: LocalTime?) {
+    fun scheduleGroup(entry: ShiftEntry, items: List<AlarmItem>) {
         if (entry.type == ShiftType.REST) return
         ensureChannel()
-        schedule(entry, wakeTime, "起床闹钟", "${entry.type.label} 起床", wakeRequestOffset)
-        schedule(entry, punchTime, "打卡闹钟", "${entry.type.label} 打卡", punchRequestOffset)
+        items.forEach { item ->
+            schedule(entry, item)
+        }
     }
 
-    fun cancelGroup(entry: ShiftEntry) {
-        cancel(entry, wakeRequestOffset)
-        cancel(entry, punchRequestOffset)
+    fun cancelGroup(entry: ShiftEntry, itemIds: List<String>) {
+        itemIds.forEach { itemId ->
+            alarmManager.cancel(pendingIntent(entry, itemId, "", ""))
+        }
     }
 
-    private fun schedule(
-        entry: ShiftEntry,
-        time: LocalTime?,
-        title: String,
-        message: String,
-        requestOffset: Int
-    ) {
-        if (time == null) return
-        val triggerAt = LocalDateTime.of(entry.date, time)
+    private fun schedule(entry: ShiftEntry, item: AlarmItem) {
+        var triggerAt = LocalDateTime.of(entry.date, item.time)
+        val nowMillis = System.currentTimeMillis()
+        while (triggerAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli() <= nowMillis) {
+            triggerAt = triggerAt.plusDays(1)
+        }
+
         val triggerMillis = triggerAt.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
-        if (triggerMillis <= System.currentTimeMillis()) return
-
-        val pendingIntent = pendingIntent(entry, requestOffset, title, message)
+        val pendingIntent = pendingIntent(entry, item.id, item.title, "${entry.type.label} ${item.title}")
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && !alarmManager.canScheduleExactAlarms()) {
             alarmManager.set(AlarmManager.RTC_WAKEUP, triggerMillis, pendingIntent)
         } else {
@@ -67,13 +64,9 @@ class ShiftAlarmScheduler(private val context: Context) {
         }
     }
 
-    private fun cancel(entry: ShiftEntry, requestOffset: Int) {
-        alarmManager.cancel(pendingIntent(entry, requestOffset, "", ""))
-    }
-
     private fun pendingIntent(
         entry: ShiftEntry,
-        requestOffset: Int,
+        itemId: String,
         title: String,
         message: String
     ): PendingIntent {
@@ -85,7 +78,7 @@ class ShiftAlarmScheduler(private val context: Context) {
         }
         return PendingIntent.getBroadcast(
             context,
-            requestOffset + entry.date.toEpochDay().toInt(),
+            entry.date.toEpochDay().toInt() * 31 + itemId.hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )

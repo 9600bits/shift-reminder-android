@@ -1,6 +1,9 @@
 package com.shiftreminder.app
 
 import android.content.Context
+import java.net.URLDecoder
+import java.net.URLEncoder
+import java.nio.charset.StandardCharsets
 import java.time.LocalDate
 import java.time.LocalTime
 
@@ -83,6 +86,33 @@ class ShiftStore(context: Context) {
 
     private fun setAlarmTime(key: String, time: LocalTime) {
         prefs.edit().putString(key, time.toString()).apply()
+    }
+
+    fun customAlarmItems(type: ShiftType): List<AlarmItem> {
+        val saved = prefs.getString("custom_alarms_${type.name}", null).orEmpty()
+        if (saved.isBlank()) return emptyList()
+        return saved.split("|").mapNotNull { item ->
+            val parts = item.split("~")
+            if (parts.size != 3) return@mapNotNull null
+            val title = decode(parts[1])
+            val time = runCatching { LocalTime.parse(parts[2]) }.getOrNull() ?: return@mapNotNull null
+            AlarmItem(parts[0], title, time)
+        }
+    }
+
+    fun setCustomAlarmItems(type: ShiftType, items: List<AlarmItem>) {
+        val saved = items.joinToString("|") { item ->
+            "${item.id}~${encode(item.title)}~${item.time}"
+        }
+        prefs.edit().putString("custom_alarms_${type.name}", saved).apply()
+    }
+
+    private fun encode(value: String): String {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8.name())
+    }
+
+    private fun decode(value: String): String {
+        return URLDecoder.decode(value, StandardCharsets.UTF_8.name())
     }
 
     fun scheduler(): ShiftScheduler = ShiftScheduler(startDate(), pattern(), overrides())

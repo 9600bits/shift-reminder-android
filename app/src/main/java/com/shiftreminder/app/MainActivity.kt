@@ -186,6 +186,10 @@ private val ShiftBlue = Color(0xFF1D4E89)
 private val ShiftGreen = Color(0xFF168A6A)
 private val ShiftPurple = Color(0xFF6C4AB6)
 private val ShiftAmber = Color(0xFFF2A93B)
+private val MonetMist = Color(0xFFEAF6F2)
+private val MonetBlue = Color(0xFFCFE6F4)
+private val MonetLilac = Color(0xFFE8DDF6)
+private val MonetGold = Color(0xFFEED28A)
 
 private enum class AppTab(val label: String, val icon: ImageVector) {
     REMINDER("提醒", Icons.Filled.Notifications),
@@ -730,8 +734,9 @@ private fun HeaderCard(
 ) {
     Card(
         shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = Ink),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
+        colors = CardDefaults.cardColors(containerColor = MonetMist),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
+        border = BorderStroke(1.dp, Color(0xFFCDE2DC))
     ) {
         Column(
             modifier = Modifier
@@ -743,7 +748,7 @@ private fun HeaderCard(
                 text = "倒班提醒",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color.White
+                color = Ink
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -754,18 +759,20 @@ private fun HeaderCard(
                     modifier = Modifier.weight(1f),
                     label = "今日",
                     value = "${today.type.label} ${today.type.timeText()}",
-                    color = shiftColor(today.type)
+                    color = shiftColor(today.type),
+                    surface = MonetBlue
                 )
                 ShiftStatusChip(
                     modifier = Modifier.weight(1f),
                     label = "明日",
                     value = "${tomorrow.type.label} ${tomorrow.type.timeText()}",
-                    color = shiftColor(tomorrow.type)
+                    color = shiftColor(tomorrow.type),
+                    surface = MonetLilac
                 )
             }
             Text(
                 text = "所有上班班次提前 12 小时提醒，可同步到系统日历。",
-                color = Color(0xFFCDD6E2)
+                color = MutedInk
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -775,8 +782,8 @@ private fun HeaderCard(
                 OutlinedButton(
                     modifier = Modifier.width(56.dp),
                     onClick = onPreviousMonth,
-                    border = BorderStroke(1.dp, Color(0xFF526277)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    border = BorderStroke(1.dp, Color(0xFFB9D4CE)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ShiftBlue),
                     contentPadding = PaddingValues(vertical = 12.dp)
                 ) {
                     Icon(Icons.Filled.ChevronLeft, contentDescription = "上月")
@@ -784,15 +791,15 @@ private fun HeaderCard(
                 Button(
                     modifier = Modifier.weight(1f),
                     onClick = onThisMonth,
-                    colors = ButtonDefaults.buttonColors(containerColor = ShiftAmber, contentColor = Ink)
+                    colors = ButtonDefaults.buttonColors(containerColor = MonetGold, contentColor = Ink)
                 ) {
                     Text("${visibleMonth.year}年${visibleMonth.monthValue}月")
                 }
                 OutlinedButton(
                     modifier = Modifier.width(56.dp),
                     onClick = onNextMonth,
-                    border = BorderStroke(1.dp, Color(0xFF526277)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    border = BorderStroke(1.dp, Color(0xFFB9D4CE)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ShiftBlue),
                     contentPadding = PaddingValues(vertical = 12.dp)
                 ) {
                     Icon(Icons.Filled.ChevronRight, contentDescription = "下月")
@@ -800,8 +807,8 @@ private fun HeaderCard(
             }
             OutlinedButton(
                 onClick = onOpenExactAlarmSettings,
-                border = BorderStroke(1.dp, Color(0xFF526277)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                border = BorderStroke(1.dp, Color(0xFFB9D4CE)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = ShiftBlue)
             ) {
                 Text("允许精确提醒")
             }
@@ -814,15 +821,16 @@ private fun ShiftStatusChip(
     label: String,
     value: String,
     color: Color,
+    surface: Color,
     modifier: Modifier = Modifier
 ) {
     Column(
         modifier = modifier
-            .background(Color(0xFF1A2D43), RoundedCornerShape(16.dp))
+            .background(surface, RoundedCornerShape(16.dp))
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(label, color = Color(0xFFB9C5D4), style = MaterialTheme.typography.bodySmall)
+        Text(label, color = MutedInk, style = MaterialTheme.typography.bodySmall)
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
                 modifier = Modifier
@@ -830,7 +838,7 @@ private fun ShiftStatusChip(
                     .background(color, CircleShape)
             )
             Spacer(Modifier.size(8.dp))
-            Text(value, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
+            Text(value, color = Ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }

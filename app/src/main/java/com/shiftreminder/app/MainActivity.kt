@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -290,6 +291,7 @@ private fun ReminderPage(
 ) {
     Box(Modifier.fillMaxSize()) {
         LazyColumn(
+            modifier = Modifier.statusBarsPadding(),
             contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 260.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
@@ -364,6 +366,7 @@ private fun AlarmPage(
     }
 
     LazyColumn(
+        modifier = Modifier.statusBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
@@ -593,6 +596,7 @@ private fun CalendarPage(
     val workDays = entries.count { it.type != ShiftType.REST }
 
     LazyColumn(
+        modifier = Modifier.statusBarsPadding(),
         contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {

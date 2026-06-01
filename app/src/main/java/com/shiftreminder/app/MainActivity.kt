@@ -37,6 +37,7 @@ import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -51,7 +52,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
-import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.YearMonth
 
@@ -75,7 +75,10 @@ class MainActivity : ComponentActivity() {
                     store = store,
                     onReschedule = { ReminderScheduler(this).scheduleNextThirtyDays() },
                     onOpenExactAlarmSettings = { openExactAlarmSettings() },
-                    onSetSystemAlarm = { time, message -> openSystemAlarm(time, message) }
+                    onSetSystemAlarm = { time, message -> openSystemAlarm(time, message) },
+                    onApplyAlarmGroup = { entry, wakeTime, punchTime, enabled ->
+                        applyAlarmGroup(entry, wakeTime, punchTime, enabled)
+                    }
                 )
             }
         }
@@ -109,6 +112,22 @@ class MainActivity : ComponentActivity() {
             Toast.makeText(this, "系统不允许打开闹钟设置", Toast.LENGTH_SHORT).show()
         }
     }
+
+    private fun applyAlarmGroup(
+        entry: ShiftEntry,
+        wakeTime: LocalTime?,
+        punchTime: LocalTime?,
+        enabled: Boolean
+    ) {
+        val scheduler = ShiftAlarmScheduler(this)
+        if (enabled) {
+            scheduler.scheduleGroup(entry, wakeTime, punchTime)
+            Toast.makeText(this, "已批量开启本班闹钟组", Toast.LENGTH_SHORT).show()
+        } else {
+            scheduler.cancelGroup(entry)
+            Toast.makeText(this, "已批量关闭本班闹钟组", Toast.LENGTH_SHORT).show()
+        }
+    }
 }
 
 private enum class AppTab(val label: String) {
@@ -116,18 +135,13 @@ private enum class AppTab(val label: String) {
     ALARM("闹钟")
 }
 
-private data class AlarmSuggestion(
-    val title: String,
-    val time: LocalDateTime?,
-    val message: String
-)
-
 @Composable
 fun ShiftReminderApp(
     store: ShiftStore,
     onReschedule: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
-    onSetSystemAlarm: (LocalTime, String) -> Unit
+    onSetSystemAlarm: (LocalTime, String) -> Unit,
+    onApplyAlarmGroup: (ShiftEntry, LocalTime?, LocalTime?, Boolean) -> Unit
 ) {
     var selectedTab by remember { mutableStateOf(AppTab.REMINDER) }
     var refreshKey by remember { mutableIntStateOf(0) }
@@ -175,11 +189,13 @@ fun ShiftReminderApp(
                     }
                 )
                 AppTab.ALARM -> AlarmPage(
+                    store = store,
                     entry = selectedEntry,
                     groupEnabled = alarmGroupEnabled,
-                    onGroupEnabledChange = {
-                        alarmGroupEnabled = it
-                        store.setAlarmGroupEnabled(it)
+                    onGroupEnabledChange = { wakeTime, punchTime, enabled ->
+                        alarmGroupEnabled = enabled
+                        store.setAlarmGroupEnabled(enabled)
+                        onApplyAlarmGroup(selectedEntry, wakeTime, punchTime, enabled)
                     },
                     onSetSystemAlarm = onSetSystemAlarm
                 )
@@ -256,13 +272,21 @@ private fun ReminderPage(
 
 @Composable
 private fun AlarmPage(
+    store: ShiftStore,
     entry: ShiftEntry,
     groupEnabled: Boolean,
-    onGroupEnabledChange: (Boolean) -> Unit,
+    onGroupEnabledChange: (LocalTime?, LocalTime?, Boolean) -> Unit,
     onSetSystemAlarm: (LocalTime, String) -> Unit
 ) {
-    val wakeAlarm = wakeAlarmFor(entry)
-    val punchAlarm = punchAlarmFor(entry)
+    val defaultWakeTime = defaultWakeAlarmTime(entry)
+    val defaultPunchTime = defaultPunchAlarmTime(entry)
+    val initialWakeText = defaultWakeTime?.let { store.wakeAlarmTime(entry.type, it).format(timeFormatter) }.orEmpty()
+    val initialPunchText = defaultPunchTime?.let { store.punchAlarmTime(entry.type, it).format(timeFormatter) }.orEmpty()
+    var wakeInput by remember(entry.type) { mutableStateOf(initialWakeText) }
+    var punchInput by remember(entry.type) { mutableStateOf(initialPunchText) }
+    val wakeTime = parseTimeInput(wakeInput)
+    val punchTime = parseTimeInput(punchInput)
+    val hasShift = entry.type != ShiftType.REST
 
     LazyColumn(
         contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
@@ -272,23 +296,41 @@ private fun AlarmPage(
             AlarmGroupCard(
                 entry = entry,
                 groupEnabled = groupEnabled,
-                onGroupEnabledChange = onGroupEnabledChange
+                canEnable = hasShift && wakeTime != null && punchTime != null,
+                onEnable = { onGroupEnabledChange(wakeTime, punchTime, true) },
+                onDisable = { onGroupEnabledChange(wakeTime, punchTime, false) }
             )
         }
         item {
-            AlarmCard(
-                suggestion = wakeAlarm,
-                enabled = groupEnabled,
+            EditableAlarmCard(
+                title = "起床闹钟",
+                message = "${entry.type.label} 起床",
+                input = wakeInput,
+                enabled = groupEnabled && hasShift,
                 color = Color(0xFF1D4E89),
-                onSetSystemAlarm = onSetSystemAlarm
+                onInputChange = {
+                    wakeInput = it
+                    parseTimeInput(it)?.let { parsed -> store.setWakeAlarmTime(entry.type, parsed) }
+                },
+                onSetSystemAlarm = {
+                    parseTimeInput(wakeInput)?.let { onSetSystemAlarm(it, "${entry.type.label} 起床") }
+                }
             )
         }
         item {
-            AlarmCard(
-                suggestion = punchAlarm,
-                enabled = groupEnabled,
+            EditableAlarmCard(
+                title = "打卡闹钟",
+                message = "${entry.type.label} 打卡",
+                input = punchInput,
+                enabled = groupEnabled && hasShift,
                 color = Color(0xFF168A6A),
-                onSetSystemAlarm = onSetSystemAlarm
+                onInputChange = {
+                    punchInput = it
+                    parseTimeInput(it)?.let { parsed -> store.setPunchAlarmTime(entry.type, parsed) }
+                },
+                onSetSystemAlarm = {
+                    parseTimeInput(punchInput)?.let { onSetSystemAlarm(it, "${entry.type.label} 打卡") }
+                }
             )
         }
     }
@@ -298,7 +340,9 @@ private fun AlarmPage(
 private fun AlarmGroupCard(
     entry: ShiftEntry,
     groupEnabled: Boolean,
-    onGroupEnabledChange: (Boolean) -> Unit
+    canEnable: Boolean,
+    onEnable: () -> Unit,
+    onDisable: () -> Unit
 ) {
     Card(
         shape = RoundedCornerShape(8.dp),
@@ -330,14 +374,14 @@ private fun AlarmGroupCard(
             ) {
                 Button(
                     modifier = Modifier.weight(1f),
-                    onClick = { onGroupEnabledChange(true) },
-                    enabled = !groupEnabled
+                    onClick = onEnable,
+                    enabled = canEnable
                 ) {
                     Text("批量开启")
                 }
                 OutlinedButton(
                     modifier = Modifier.weight(1f),
-                    onClick = { onGroupEnabledChange(false) },
+                    onClick = onDisable,
                     enabled = groupEnabled
                 ) {
                     Text("批量关闭")
@@ -348,58 +392,66 @@ private fun AlarmGroupCard(
 }
 
 @Composable
-private fun AlarmCard(
-    suggestion: AlarmSuggestion,
+private fun EditableAlarmCard(
+    title: String,
+    message: String,
+    input: String,
     enabled: Boolean,
     color: Color,
-    onSetSystemAlarm: (LocalTime, String) -> Unit
+    onInputChange: (String) -> Unit,
+    onSetSystemAlarm: () -> Unit
 ) {
+    val parsedTime = parseTimeInput(input)
     Card(
         shape = RoundedCornerShape(8.dp),
         colors = CardDefaults.cardColors(containerColor = Color.White),
         elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(16.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = title,
+                        color = Color(0xFF1C2530),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.titleMedium
+                    )
+                    Text(
+                        text = message,
+                        color = Color(0xFF667085)
+                    )
+                }
                 Text(
-                    text = suggestion.title,
-                    color = Color(0xFF1C2530),
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.titleMedium
-                )
-                Text(
-                    text = suggestion.time?.let {
-                        "${it.toLocalDate().format(dateFormatter)} ${it.toLocalTime().format(timeFormatter)}"
-                    } ?: "休息日暂无闹钟",
+                    text = parsedTime?.format(timeFormatter) ?: "--:--",
                     color = if (enabled) color else Color(0xFF8A94A6),
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.headlineSmall
                 )
-                Text(
-                    text = suggestion.message,
-                    color = Color(0xFF667085)
-                )
             }
+            OutlinedTextField(
+                value = input,
+                onValueChange = onInputChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("时间 HH:mm") },
+                singleLine = true,
+                isError = input.isNotBlank() && parsedTime == null
+            )
             Button(
-                onClick = {
-                    suggestion.time?.let {
-                        onSetSystemAlarm(it.toLocalTime(), suggestion.message)
-                    }
-                },
-                enabled = enabled && suggestion.time != null,
+                onClick = onSetSystemAlarm,
+                enabled = parsedTime != null,
                 colors = ButtonDefaults.buttonColors(containerColor = color),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
             ) {
-                Text("手动设置")
+                Text("手动设置系统闹钟")
             }
         }
     }
@@ -631,17 +683,24 @@ private fun ShiftRow(
     }
 }
 
-private fun wakeAlarmFor(entry: ShiftEntry): AlarmSuggestion {
-    val startsAt = entry.startsAt ?: return AlarmSuggestion("起床闹钟", null, "休息日不需要起床闹钟")
+private fun defaultWakeAlarmTime(entry: ShiftEntry): LocalTime? {
+    val startsAt = entry.startsAt ?: return null
     val minutesBefore = if (entry.type == ShiftType.NIGHT) 120L else 90L
-    val wakeAt = startsAt.minusMinutes(minutesBefore)
-    return AlarmSuggestion("起床闹钟", wakeAt, "${entry.type.label} 起床")
+    return startsAt.minusMinutes(minutesBefore).toLocalTime()
 }
 
-private fun punchAlarmFor(entry: ShiftEntry): AlarmSuggestion {
-    val startsAt = entry.startsAt ?: return AlarmSuggestion("打卡闹钟", null, "休息日不需要打卡闹钟")
-    val punchAt = startsAt.minusMinutes(10)
-    return AlarmSuggestion("打卡闹钟", punchAt, "${entry.type.label} 打卡")
+private fun defaultPunchAlarmTime(entry: ShiftEntry): LocalTime? {
+    val startsAt = entry.startsAt ?: return null
+    return startsAt.minusMinutes(10).toLocalTime()
+}
+
+private fun parseTimeInput(input: String): LocalTime? {
+    val parts = input.trim().split(":")
+    if (parts.size != 2) return null
+    val hour = parts[0].toIntOrNull() ?: return null
+    val minute = parts[1].toIntOrNull() ?: return null
+    if (hour !in 0..23 || minute !in 0..59) return null
+    return LocalTime.of(hour, minute)
 }
 
 private fun shiftColor(type: ShiftType): Color {

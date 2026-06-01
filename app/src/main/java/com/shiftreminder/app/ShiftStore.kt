@@ -2,6 +2,7 @@ package com.shiftreminder.app
 
 import android.content.Context
 import java.time.LocalDate
+import java.time.LocalTime
 
 class ShiftStore(context: Context) {
     private val prefs = context.getSharedPreferences("shift_store", Context.MODE_PRIVATE)
@@ -56,6 +57,32 @@ class ShiftStore(context: Context) {
 
     fun setAlarmGroupEnabled(enabled: Boolean) {
         prefs.edit().putBoolean("alarm_group_enabled", enabled).apply()
+    }
+
+    fun wakeAlarmTime(type: ShiftType, defaultTime: LocalTime): LocalTime {
+        return alarmTime("wake_alarm_${type.name}", defaultTime)
+    }
+
+    fun setWakeAlarmTime(type: ShiftType, time: LocalTime) {
+        setAlarmTime("wake_alarm_${type.name}", time)
+    }
+
+    fun punchAlarmTime(type: ShiftType, defaultTime: LocalTime): LocalTime {
+        return alarmTime("punch_alarm_${type.name}", defaultTime)
+    }
+
+    fun setPunchAlarmTime(type: ShiftType, time: LocalTime) {
+        setAlarmTime("punch_alarm_${type.name}", time)
+    }
+
+    private fun alarmTime(key: String, defaultTime: LocalTime): LocalTime {
+        return prefs.getString(key, null)?.let { saved ->
+            runCatching { LocalTime.parse(saved) }.getOrNull()
+        } ?: defaultTime
+    }
+
+    private fun setAlarmTime(key: String, time: LocalTime) {
+        prefs.edit().putString(key, time.toString()).apply()
     }
 
     fun scheduler(): ShiftScheduler = ShiftScheduler(startDate(), pattern(), overrides())

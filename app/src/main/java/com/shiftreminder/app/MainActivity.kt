@@ -12,6 +12,7 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,22 +25,37 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -49,6 +65,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import java.time.LocalDate
@@ -77,7 +94,17 @@ class MainActivity : ComponentActivity() {
         ReminderScheduler(this).scheduleNextThirtyDays()
 
         setContent {
-            MaterialTheme {
+            MaterialTheme(
+                colorScheme = lightColorScheme(
+                    primary = ShiftBlue,
+                    secondary = ShiftGreen,
+                    tertiary = ShiftPurple,
+                    background = AppBackground,
+                    surface = CardSurface,
+                    onPrimary = Color.White,
+                    onSurface = Ink
+                )
+            ) {
                 ShiftReminderApp(
                     store = store,
                     onReschedule = { ReminderScheduler(this).scheduleNextThirtyDays() },
@@ -148,10 +175,21 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private enum class AppTab(val label: String) {
-    REMINDER("提醒"),
-    ALARM("闹钟"),
-    CALENDAR("日历")
+private val AppBackground = Color(0xFFF4F7FB)
+private val CardSurface = Color(0xFFFFFFFF)
+private val Ink = Color(0xFF102033)
+private val MutedInk = Color(0xFF5D6B82)
+private val SubtleInk = Color(0xFF8993A5)
+private val Line = Color(0xFFE4EAF2)
+private val ShiftBlue = Color(0xFF1D4E89)
+private val ShiftGreen = Color(0xFF168A6A)
+private val ShiftPurple = Color(0xFF6C4AB6)
+private val ShiftAmber = Color(0xFFF2A93B)
+
+private enum class AppTab(val label: String, val icon: ImageVector) {
+    REMINDER("提醒", Icons.Filled.Notifications),
+    ALARM("闹钟", Icons.Filled.Alarm),
+    CALENDAR("日历", Icons.Filled.DateRange)
 }
 
 private data class AlarmDraft(
@@ -183,8 +221,8 @@ fun ShiftReminderApp(
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFFF7F8FA)),
-        color = Color(0xFFF7F8FA)
+            .background(AppBackground),
+        color = AppBackground
     ) {
         Box(Modifier.fillMaxSize()) {
             when (selectedTab) {
@@ -274,7 +312,7 @@ private fun ReminderPage(
                     text = "${visibleMonth.year}年${visibleMonth.monthValue}月排班",
                     style = MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF1C2530)
+                    color = Ink
                 )
             }
             items(entries) { entry ->
@@ -350,7 +388,7 @@ private fun AlarmPage(
                 input = wakeInput,
                 enabled = hasShift,
                 removable = false,
-                color = Color(0xFF1D4E89),
+                color = ShiftBlue,
                 onTitleChange = {},
                 onInputChange = {
                     wakeInput = it
@@ -367,7 +405,7 @@ private fun AlarmPage(
                 input = punchInput,
                 enabled = hasShift,
                 removable = false,
-                color = Color(0xFF168A6A),
+                color = ShiftGreen,
                 onTitleChange = {},
                 onInputChange = {
                     punchInput = it
@@ -384,7 +422,7 @@ private fun AlarmPage(
                 input = draft.timeText,
                 enabled = hasShift,
                 removable = true,
-                color = Color(0xFF6C4AB6),
+                color = ShiftPurple,
                 onTitleChange = { nextTitle ->
                     val next = customDrafts.map {
                         if (it.id == draft.id) it.copy(title = nextTitle) else it
@@ -418,9 +456,10 @@ private fun AlarmHeaderCard(
     onAdd: () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, Line)
     ) {
         Column(
             modifier = Modifier.padding(18.dp),
@@ -430,21 +469,24 @@ private fun AlarmHeaderCard(
                 text = "本班闹钟组",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF102033)
+                color = Ink
             )
             Text(
                 text = "匹配：${entry.date.format(dateFormatter)} ${entry.type.label} ${entry.type.timeText()}",
-                color = Color(0xFF344054)
+                color = MutedInk
             )
             Text(
                 text = "只保留添加系统闹钟入口，不再使用 App 内部闹钟提醒。",
-                color = Color(0xFF667085)
+                color = SubtleInk
             )
             Button(
                 modifier = Modifier.fillMaxWidth(),
                 onClick = onAdd,
-                enabled = entry.type != ShiftType.REST
+                enabled = entry.type != ShiftType.REST,
+                colors = ButtonDefaults.buttonColors(containerColor = ShiftBlue)
             ) {
+                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
                 Text("添加")
             }
         }
@@ -465,9 +507,10 @@ private fun EditableAlarmCard(
 ) {
     val parsedTime = parseTimeInput(input)
     Card(
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, Line)
     ) {
         Column(
             modifier = Modifier
@@ -492,7 +535,7 @@ private fun EditableAlarmCard(
                     } else {
                         Text(
                             text = title,
-                            color = Color(0xFF1C2530),
+                            color = Ink,
                             fontWeight = FontWeight.Bold,
                             style = MaterialTheme.typography.titleMedium
                         )
@@ -500,7 +543,7 @@ private fun EditableAlarmCard(
                 }
                 Text(
                     text = parsedTime?.format(timeFormatter) ?: "--:--",
-                    color = if (enabled) color else Color(0xFF8A94A6),
+                    color = if (enabled) color else SubtleInk,
                     fontWeight = FontWeight.Bold,
                     style = MaterialTheme.typography.headlineSmall
                 )
@@ -514,18 +557,24 @@ private fun EditableAlarmCard(
                 isError = input.isNotBlank() && parsedTime == null
             )
             Button(
+                modifier = Modifier.fillMaxWidth(),
                 onClick = onAddSystemAlarm,
                 enabled = parsedTime != null,
                 colors = ButtonDefaults.buttonColors(containerColor = color),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
+                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
             ) {
+                Icon(Icons.Filled.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.size(8.dp))
                 Text("添加系统闹钟")
             }
             if (removable) {
                 OutlinedButton(
                     onClick = onRemove,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.fillMaxWidth(),
+                    border = BorderStroke(1.dp, Line)
                 ) {
+                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.size(8.dp))
                     Text("删除")
                 }
             }
@@ -549,9 +598,10 @@ private fun CalendarPage(
     ) {
         item {
             Card(
-                shape = RoundedCornerShape(8.dp),
-                colors = CardDefaults.cardColors(containerColor = Color.White),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+                shape = RoundedCornerShape(22.dp),
+                colors = CardDefaults.cardColors(containerColor = CardSurface),
+                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+                border = BorderStroke(1.dp, Line)
             ) {
                 Column(
                     modifier = Modifier.padding(18.dp),
@@ -561,19 +611,19 @@ private fun CalendarPage(
                         text = "系统日历同步",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.Bold,
-                        color = Color(0xFF102033)
+                        color = Ink
                     )
                     Text(
                         text = "${visibleMonth.year}年${visibleMonth.monthValue}月：${workDays} 个上班日程",
-                        color = Color(0xFF344054)
+                        color = MutedInk
                     )
                     Text(
                         text = "同步后会写入系统日历，并添加上班前 12 小时提醒。",
-                        color = Color(0xFF667085)
+                        color = SubtleInk
                     )
                     Text(
                         text = "状态：$status",
-                        color = Color(0xFF168A6A),
+                        color = ShiftGreen,
                         fontWeight = FontWeight.Bold
                     )
                     Row(
@@ -583,14 +633,20 @@ private fun CalendarPage(
                         Button(
                             modifier = Modifier.weight(1f),
                             onClick = { status = onSyncCalendarMonth(entries, visibleMonth) },
-                            enabled = workDays > 0
+                            enabled = workDays > 0,
+                            colors = ButtonDefaults.buttonColors(containerColor = ShiftGreen)
                         ) {
+                            Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
                             Text("同步本月")
                         }
                         OutlinedButton(
                             modifier = Modifier.weight(1f),
-                            onClick = { status = onDeleteCalendarMonth(visibleMonth) }
+                            onClick = { status = onDeleteCalendarMonth(visibleMonth) },
+                            border = BorderStroke(1.dp, Line)
                         ) {
+                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.size(8.dp))
                             Text("删除本月")
                         }
                     }
@@ -616,31 +672,43 @@ private fun BottomDock(
     Card(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp)
             .navigationBarsPadding(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
+        border = BorderStroke(1.dp, Line)
     ) {
-        Row(
+        NavigationBar(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .heightIn(min = 74.dp)
+                .padding(horizontal = 6.dp),
+            containerColor = CardSurface,
+            tonalElevation = 0.dp
         ) {
             AppTab.entries.forEach { tab ->
                 val selected = selectedTab == tab
-                Button(
-                    modifier = Modifier.weight(1f),
+                NavigationBarItem(
+                    selected = selected,
                     onClick = { onSelectTab(tab) },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (selected) Color(0xFF1D4E89) else Color(0xFFE9EEF5),
-                        contentColor = if (selected) Color.White else Color(0xFF344054)
+                    icon = {
+                        Icon(
+                            imageVector = tab.icon,
+                            contentDescription = tab.label,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    },
+                    label = { Text(tab.label, fontWeight = FontWeight.Bold) },
+                    colors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = Color.White,
+                        selectedTextColor = ShiftBlue,
+                        indicatorColor = ShiftBlue,
+                        unselectedIconColor = SubtleInk,
+                        unselectedTextColor = MutedInk
                     ),
-                    contentPadding = PaddingValues(vertical = 12.dp)
-                ) {
-                    Text(tab.label, fontWeight = FontWeight.Bold)
-                }
+                    alwaysShowLabel = true
+                )
             }
         }
     }
@@ -657,50 +725,108 @@ private fun HeaderCard(
     onOpenExactAlarmSettings: () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(24.dp),
+        colors = CardDefaults.cardColors(containerColor = Ink),
+        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
     ) {
         Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             Text(
                 text = "倒班提醒",
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF102033)
-            )
-            Text(
-                text = "今日：${today.type.label} ${today.type.timeText()}",
-                color = Color(0xFF344054)
-            )
-            Text(
-                text = "明日：${tomorrow.type.label} ${tomorrow.type.timeText()}",
-                color = Color(0xFF344054)
-            )
-            Text(
-                text = "所有上班班次默认提前 12 小时提醒。",
-                color = Color(0xFF667085)
+                color = Color.White
             )
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                OutlinedButton(onClick = onPreviousMonth) {
-                    Text("上月")
+                ShiftStatusChip(
+                    modifier = Modifier.weight(1f),
+                    label = "今日",
+                    value = "${today.type.label} ${today.type.timeText()}",
+                    color = shiftColor(today.type)
+                )
+                ShiftStatusChip(
+                    modifier = Modifier.weight(1f),
+                    label = "明日",
+                    value = "${tomorrow.type.label} ${tomorrow.type.timeText()}",
+                    color = shiftColor(tomorrow.type)
+                )
+            }
+            Text(
+                text = "所有上班班次提前 12 小时提醒，可同步到系统日历。",
+                color = Color(0xFFCDD6E2)
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    modifier = Modifier.width(56.dp),
+                    onClick = onPreviousMonth,
+                    border = BorderStroke(1.dp, Color(0xFF526277)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    contentPadding = PaddingValues(vertical = 12.dp)
+                ) {
+                    Icon(Icons.Filled.ChevronLeft, contentDescription = "上月")
                 }
-                Button(onClick = onThisMonth) {
+                Button(
+                    modifier = Modifier.weight(1f),
+                    onClick = onThisMonth,
+                    colors = ButtonDefaults.buttonColors(containerColor = ShiftAmber, contentColor = Ink)
+                ) {
                     Text("${visibleMonth.year}年${visibleMonth.monthValue}月")
                 }
-                OutlinedButton(onClick = onNextMonth) {
-                    Text("下月")
+                OutlinedButton(
+                    modifier = Modifier.width(56.dp),
+                    onClick = onNextMonth,
+                    border = BorderStroke(1.dp, Color(0xFF526277)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                    contentPadding = PaddingValues(vertical = 12.dp)
+                ) {
+                    Icon(Icons.Filled.ChevronRight, contentDescription = "下月")
                 }
             }
-            OutlinedButton(onClick = onOpenExactAlarmSettings) {
+            OutlinedButton(
+                onClick = onOpenExactAlarmSettings,
+                border = BorderStroke(1.dp, Color(0xFF526277)),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+            ) {
                 Text("允许精确提醒")
             }
+        }
+    }
+}
+
+@Composable
+private fun ShiftStatusChip(
+    label: String,
+    value: String,
+    color: Color,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier
+            .background(Color(0xFF1A2D43), RoundedCornerShape(16.dp))
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(label, color = Color(0xFFB9C5D4), style = MaterialTheme.typography.bodySmall)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(8.dp)
+                    .background(color, CircleShape)
+            )
+            Spacer(Modifier.size(8.dp))
+            Text(value, color = Color.White, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
         }
     }
 }
@@ -715,28 +841,35 @@ private fun MonthSummary(entries: List<ShiftEntry>) {
         }
     }
     Card(
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = Color(0xFFEAF3FF)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
+        border = BorderStroke(1.dp, Line)
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            Text(
+                text = "月度概览",
+                color = Ink,
+                fontWeight = FontWeight.Bold,
+                style = MaterialTheme.typography.titleMedium
+            )
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                SummaryItem("白班", entries.count { it.type == ShiftType.DAY }, ShiftType.DAY)
-                SummaryItem("夜班", entries.count { it.type == ShiftType.NIGHT }, ShiftType.NIGHT)
-                SummaryItem("行政", entries.count { it.type == ShiftType.ADMIN }, ShiftType.ADMIN)
-                SummaryItem("休息", entries.count { it.type == ShiftType.REST }, ShiftType.REST)
+                SummaryItem("白班", entries.count { it.type == ShiftType.DAY }, ShiftType.DAY, Modifier.weight(1f))
+                SummaryItem("夜班", entries.count { it.type == ShiftType.NIGHT }, ShiftType.NIGHT, Modifier.weight(1f))
+                SummaryItem("行政", entries.count { it.type == ShiftType.ADMIN }, ShiftType.ADMIN, Modifier.weight(1f))
+                SummaryItem("休息", entries.count { it.type == ShiftType.REST }, ShiftType.REST, Modifier.weight(1f))
             }
             Text(
                 text = "本月工时：${totalHours}小时",
-                color = Color(0xFF102033),
+                color = Ink,
                 fontWeight = FontWeight.Bold,
                 style = MaterialTheme.typography.titleMedium
             )
@@ -745,9 +878,14 @@ private fun MonthSummary(entries: List<ShiftEntry>) {
 }
 
 @Composable
-private fun SummaryItem(label: String, count: Int, type: ShiftType) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(label, color = Color(0xFF667085), style = MaterialTheme.typography.bodySmall)
+private fun SummaryItem(label: String, count: Int, type: ShiftType, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier
+            .background(shiftSoftColor(type), RoundedCornerShape(14.dp))
+            .padding(vertical = 12.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Text(label, color = MutedInk, style = MaterialTheme.typography.bodySmall)
         Text(
             text = "${count}天",
             color = shiftColor(type),
@@ -766,9 +904,10 @@ private fun ShiftEditor(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(8.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 8.dp)
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = CardSurface),
+        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
+        border = BorderStroke(1.dp, Line)
     ) {
         Column(
             modifier = Modifier.padding(16.dp),
@@ -778,7 +917,7 @@ private fun ShiftEditor(
                 text = "选择班次：${entry.date.format(dateFormatter)} ${entry.type.label}",
                 style = MaterialTheme.typography.titleMedium,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF1C2530)
+                color = Ink
             )
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -789,12 +928,12 @@ private fun ShiftEditor(
                     Button(
                         onClick = { onShiftSelected(type) },
                         colors = ButtonDefaults.buttonColors(
-                            containerColor = if (selected) shiftColor(type) else Color(0xFFE9EEF5),
-                            contentColor = if (selected) Color.White else Color(0xFF1C2530)
+                            containerColor = if (selected) shiftColor(type) else shiftSoftColor(type),
+                            contentColor = if (selected) Color.White else shiftColor(type)
                         ),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp)
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
                     ) {
-                        Text(type.label)
+                        Text(type.label, fontWeight = FontWeight.Bold)
                     }
                 }
             }
@@ -813,11 +952,12 @@ private fun ShiftRow(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick),
-        shape = RoundedCornerShape(8.dp),
+        shape = RoundedCornerShape(18.dp),
         colors = CardDefaults.cardColors(
-            containerColor = if (selected) Color(0xFFEAF3FF) else Color.White
+            containerColor = if (selected) shiftSoftColor(entry.type) else CardSurface
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 3.dp else 1.dp),
+        border = BorderStroke(1.dp, if (selected) shiftColor(entry.type) else Line)
     ) {
         Row(
             modifier = Modifier
@@ -837,14 +977,14 @@ private fun ShiftRow(
                 }
                 Spacer(Modifier.size(12.dp))
                 Column {
-                    Text(entry.date.format(dateFormatter), fontWeight = FontWeight.Bold, color = Color(0xFF1C2530))
-                    Text(entry.type.timeText(), color = Color(0xFF667085))
+                    Text(entry.date.format(dateFormatter), fontWeight = FontWeight.Bold, color = Ink)
+                    Text(entry.type.timeText(), color = MutedInk)
                 }
             }
             Column(horizontalAlignment = Alignment.End) {
-                Text(entry.type.label, color = Color(0xFF344054), fontWeight = FontWeight.Medium)
+                Text(entry.type.label, color = shiftColor(entry.type), fontWeight = FontWeight.Bold)
                 if (reminder != null) {
-                    Text("提醒 ${reminder.toLocalTime().format(timeFormatter)}", color = Color(0xFF667085))
+                    Text("提醒 ${reminder.toLocalTime().format(timeFormatter)}", color = MutedInk)
                 }
             }
         }
@@ -873,9 +1013,18 @@ private fun parseTimeInput(input: String): LocalTime? {
 
 private fun shiftColor(type: ShiftType): Color {
     return when (type) {
-        ShiftType.DAY -> Color(0xFF1D4E89)
-        ShiftType.NIGHT -> Color(0xFF6C4AB6)
-        ShiftType.ADMIN -> Color(0xFF168A6A)
-        ShiftType.REST -> Color(0xFF8A94A6)
+        ShiftType.DAY -> ShiftBlue
+        ShiftType.NIGHT -> ShiftPurple
+        ShiftType.ADMIN -> ShiftGreen
+        ShiftType.REST -> SubtleInk
+    }
+}
+
+private fun shiftSoftColor(type: ShiftType): Color {
+    return when (type) {
+        ShiftType.DAY -> Color(0xFFEAF3FF)
+        ShiftType.NIGHT -> Color(0xFFF0EAFE)
+        ShiftType.ADMIN -> Color(0xFFE8F6F0)
+        ShiftType.REST -> Color(0xFFF0F3F7)
     }
 }

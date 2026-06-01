@@ -74,14 +74,11 @@ class CalendarSyncManager(private val context: Context) {
 
     private fun insertShiftEvent(calendarId: Long, entry: ShiftEntry): CalendarEventRef? {
         val start = entry.startsAt ?: return null
-        val end = entry.type.end?.let {
-            val endDate = if (entry.type.crossesMidnight) entry.date.plusDays(1) else entry.date
-            LocalDateTime.of(endDate, it)
-        } ?: return null
+        val end = start.plusMinutes(1)
         val eventValues = ContentValues().apply {
             put(CalendarContract.Events.CALENDAR_ID, calendarId)
-            put(CalendarContract.Events.TITLE, "倒班提醒-${entry.type.label}")
-            put(CalendarContract.Events.DESCRIPTION, "由倒班提醒 App 同步")
+            put(CalendarContract.Events.TITLE, "倒班提醒-${entry.type.label}上班")
+            put(CalendarContract.Events.DESCRIPTION, "由倒班提醒 App 同步，仅提醒上班")
             put(CalendarContract.Events.DTSTART, start.atZone(zoneId).toInstant().toEpochMilli())
             put(CalendarContract.Events.DTEND, end.atZone(zoneId).toInstant().toEpochMilli())
             put(CalendarContract.Events.EVENT_TIMEZONE, zoneId.id)

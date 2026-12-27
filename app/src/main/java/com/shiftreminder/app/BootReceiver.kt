@@ -1,13 +1,17 @@
 package com.shiftreminder.app
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
+import android.content.*
+import kotlin.concurrent.thread
 
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action == Intent.ACTION_BOOT_COMPLETED) {
-            ReminderScheduler(context).scheduleNextThirtyDays()
+        val result = goAsync()
+        thread {
+            try {
+                ReminderScheduler(context).scheduleNextThirtyDays(clear = intent.action != null)
+            } finally {
+                result.finish()
+            }
         }
     }
 }

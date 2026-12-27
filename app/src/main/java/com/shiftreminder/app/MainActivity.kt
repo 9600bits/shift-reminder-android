@@ -1,1042 +1,484 @@
 package com.shiftreminder.app
 
 import android.Manifest
-import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
 import android.provider.AlarmClock
 import android.provider.Settings
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.animation.*
+import androidx.compose.foundation.*
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Alarm
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.DateRange
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.lightColorScheme
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import java.time.LocalDate
-import java.time.LocalTime
-import java.time.YearMonth
+import androidx.core.view.WindowCompat
+import java.time.*
+import kotlinx.coroutines.*
 
 class MainActivity : ComponentActivity() {
-    private lateinit var store: ShiftStore
-    private val notificationPermission = registerForActivityResult(
-        ActivityResultContracts.RequestPermission()
-    ) {
-        ReminderScheduler(this).scheduleNextThirtyDays()
+    var notificationsAllowed by mutableStateOf(false)
+        private set
+
+    var exactAllowed by mutableStateOf(false)
+        private set
+
+    private fun refreshPermissions() {
+        val notifications = getSystemService(android.app.NotificationManager::class.java)
+        notificationsAllowed =
+            notifications.areNotificationsEnabled() &&
+                notifications.getNotificationChannel(reminderChannelId)?.importance !=
+                    android.app.NotificationManager.IMPORTANCE_NONE
+        exactAllowed =
+            android.os.Build.VERSION.SDK_INT < 31 ||
+                getSystemService(android.app.AlarmManager::class.java).canScheduleExactAlarms()
     }
-    private val calendarPermission = registerForActivityResult(
-        ActivityResultContracts.RequestMultiplePermissions()
-    ) { result ->
-        val granted = result[Manifest.permission.READ_CALENDAR] == true &&
-            result[Manifest.permission.WRITE_CALENDAR] == true
-        Toast.makeText(this, if (granted) "日历权限已允许" else "需要日历权限才能同步", Toast.LENGTH_SHORT).show()
+
+    override fun onResume() {
+        super.onResume()
+        refreshPermissions()
+    }
+
+    private val notification =
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+            refreshPermissions()
+            if (!granted) message("通知未开启，可在设置中开启上班提醒")
+        }
+    private var pending: (() -> Unit)? = null
+    private val calendar =
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+            if (CalendarSyncManager(this).hasCalendarPermission()) pending?.invoke()
+            else message("需要日历权限才能同步")
+            pending = null
+        }
+
+    fun message(s: String) = Toast.makeText(this, s, Toast.LENGTH_SHORT).show()
+
+    fun calendars(action: () -> Unit) {
+        if (CalendarSyncManager(this).hasCalendarPermission()) action()
+        else {
+            pending = action
+            calendar.launch(
+                arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR)
+            )
+        }
+    }
+
+    fun permissions(exact: Boolean) {
+        val intent =
+            if (exact && android.os.Build.VERSION.SDK_INT >= 31)
+                Intent(
+                    Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM,
+                    Uri.parse("package:$packageName"),
+                )
+            else
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+        runCatching { startActivity(intent) }.onFailure { message("请到系统设置中查看应用权限") }
+    }
+
+    fun clock(time: String, name: String) {
+        val t = LocalTime.parse(time)
+        runCatching {
+                startActivity(
+                    Intent(AlarmClock.ACTION_SET_ALARM)
+                        .putExtra(AlarmClock.EXTRA_HOUR, t.hour)
+                        .putExtra(AlarmClock.EXTRA_MINUTES, t.minute)
+                        .putExtra(AlarmClock.EXTRA_MESSAGE, name)
+                )
+            }
+            .onFailure { message("无法打开系统闹钟") }
+    }
+
+    fun requestNotifications() {
+        if (
+            android.os.Build.VERSION.SDK_INT >= 33 &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                    android.content.pm.PackageManager.PERMISSION_GRANTED
+        )
+            notification.launch(Manifest.permission.POST_NOTIFICATIONS)
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        store = ShiftStore(this)
-        requestNotificationPermission()
-        ReminderScheduler(this).scheduleNextThirtyDays()
-
+        enableEdgeToEdge()
         setContent {
-            MaterialTheme(
-                colorScheme = lightColorScheme(
-                    primary = ShiftBlue,
-                    secondary = ShiftGreen,
-                    tertiary = ShiftPurple,
-                    background = AppBackground,
-                    surface = CardSurface,
-                    onPrimary = Color.White,
-                    onSurface = Ink
-                )
-            ) {
-                ShiftReminderApp(
-                    store = store,
-                    onReschedule = { ReminderScheduler(this).scheduleNextThirtyDays() },
-                    onOpenExactAlarmSettings = { openExactAlarmSettings() },
-                    onSetSystemAlarm = { time, message -> openSystemAlarm(time, message) },
-                    onSyncCalendarMonth = { entries, month -> syncCalendarMonth(entries, month) },
-                    onDeleteCalendarMonth = { month -> deleteCalendarMonth(month) }
-                )
-            }
-        }
-    }
-
-    private fun requestNotificationPermission() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
-    }
-
-    private fun openExactAlarmSettings() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM).apply {
-                data = Uri.parse("package:$packageName")
-            })
-        }
-    }
-
-    private fun openSystemAlarm(time: LocalTime, message: String) {
-        val intent = Intent(AlarmClock.ACTION_SET_ALARM).apply {
-            putExtra(AlarmClock.EXTRA_HOUR, time.hour)
-            putExtra(AlarmClock.EXTRA_MINUTES, time.minute)
-            putExtra(AlarmClock.EXTRA_MESSAGE, message)
-        }
-        try {
-            startActivity(intent)
-        } catch (error: ActivityNotFoundException) {
-            Toast.makeText(this, "未找到系统闹钟应用", Toast.LENGTH_SHORT).show()
-        } catch (error: SecurityException) {
-            Toast.makeText(this, "系统不允许打开闹钟设置", Toast.LENGTH_SHORT).show()
-        }
-    }
-
-    private fun syncCalendarMonth(entries: List<ShiftEntry>, month: YearMonth): String {
-        if (!ensureCalendarPermissions()) return "已请求日历权限，请允许后再点一次同步"
-        val result = CalendarSyncManager(this).syncMonth(entries, month)
-        Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
-        return result.message
-    }
-
-    private fun deleteCalendarMonth(month: YearMonth): String {
-        if (!ensureCalendarPermissions()) return "已请求日历权限，请允许后再点一次删除"
-        val result = CalendarSyncManager(this).deleteMonth(month)
-        Toast.makeText(this, result.message, Toast.LENGTH_SHORT).show()
-        return result.message
-    }
-
-    private fun ensureCalendarPermissions(): Boolean {
-        val hasPermission = checkSelfPermission(Manifest.permission.READ_CALENDAR) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
-            checkSelfPermission(Manifest.permission.WRITE_CALENDAR) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        if (!hasPermission) {
-            calendarPermission.launch(
-                arrayOf(
-                    Manifest.permission.READ_CALENDAR,
-                    Manifest.permission.WRITE_CALENDAR
-                )
-            )
-        }
-        return hasPermission
-    }
-}
-
-private val AppBackground = Color(0xFFF4F7FB)
-private val CardSurface = Color(0xFFFFFFFF)
-private val Ink = Color(0xFF102033)
-private val MutedInk = Color(0xFF5D6B82)
-private val SubtleInk = Color(0xFF8993A5)
-private val Line = Color(0xFFE4EAF2)
-private val ShiftBlue = Color(0xFF1D4E89)
-private val ShiftGreen = Color(0xFF168A6A)
-private val ShiftPurple = Color(0xFF6C4AB6)
-private val ShiftAmber = Color(0xFFF2A93B)
-private val MonetMist = Color(0xFFEAF6F2)
-private val MonetBlue = Color(0xFFCFE6F4)
-private val MonetLilac = Color(0xFFE8DDF6)
-private val MonetGold = Color(0xFFEED28A)
-
-private enum class AppTab(val label: String, val icon: ImageVector) {
-    REMINDER("提醒", Icons.Filled.Notifications),
-    ALARM("闹钟", Icons.Filled.Alarm),
-    CALENDAR("日历", Icons.Filled.DateRange)
-}
-
-private data class AlarmDraft(
-    val id: String,
-    val title: String,
-    val timeText: String,
-    val removable: Boolean
-)
-
-@Composable
-fun ShiftReminderApp(
-    store: ShiftStore,
-    onReschedule: () -> Unit,
-    onOpenExactAlarmSettings: () -> Unit,
-    onSetSystemAlarm: (LocalTime, String) -> Unit,
-    onSyncCalendarMonth: (List<ShiftEntry>, YearMonth) -> String,
-    onDeleteCalendarMonth: (YearMonth) -> String
-) {
-    var selectedTab by remember { mutableStateOf(AppTab.REMINDER) }
-    var refreshKey by remember { mutableIntStateOf(0) }
-    var visibleMonth by remember { mutableStateOf(YearMonth.now()) }
-    var selectedDate by remember { mutableStateOf(LocalDate.now()) }
-    val scheduler = remember(refreshKey) { store.scheduler() }
-    val entries = remember(refreshKey, visibleMonth) {
-        scheduler.range(visibleMonth.atDay(1), visibleMonth.lengthOfMonth())
-    }
-    val selectedEntry = scheduler.shiftFor(selectedDate)
-
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(AppBackground),
-        color = AppBackground
-    ) {
-        Box(Modifier.fillMaxSize()) {
-            when (selectedTab) {
-                AppTab.REMINDER -> ReminderPage(
-                    scheduler = scheduler,
-                    entries = entries,
-                    visibleMonth = visibleMonth,
-                    selectedDate = selectedDate,
-                    selectedEntry = selectedEntry,
-                    onPreviousMonth = {
-                        visibleMonth = visibleMonth.minusMonths(1)
-                        selectedDate = visibleMonth.atDay(1)
-                    },
-                    onNextMonth = {
-                        visibleMonth = visibleMonth.plusMonths(1)
-                        selectedDate = visibleMonth.atDay(1)
-                    },
-                    onThisMonth = {
-                        visibleMonth = YearMonth.now()
-                        selectedDate = LocalDate.now()
-                    },
-                    onSelectDate = { selectedDate = it },
-                    onOpenExactAlarmSettings = onOpenExactAlarmSettings,
-                    onShiftSelected = {
-                        store.setOverride(selectedDate, it)
-                        onReschedule()
-                        refreshKey++
-                    }
-                )
-                AppTab.ALARM -> AlarmPage(
-                    store = store,
-                    entry = selectedEntry,
-                    onSetSystemAlarm = onSetSystemAlarm
-                )
-                AppTab.CALENDAR -> CalendarPage(
-                    entries = entries,
-                    visibleMonth = visibleMonth,
-                    onSyncCalendarMonth = onSyncCalendarMonth,
-                    onDeleteCalendarMonth = onDeleteCalendarMonth
-                )
-            }
-
-            BottomDock(
-                selectedTab = selectedTab,
-                onSelectTab = { selectedTab = it },
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
-        }
-    }
-}
-
-@Composable
-private fun ReminderPage(
-    scheduler: ShiftScheduler,
-    entries: List<ShiftEntry>,
-    visibleMonth: YearMonth,
-    selectedDate: LocalDate,
-    selectedEntry: ShiftEntry,
-    onPreviousMonth: () -> Unit,
-    onNextMonth: () -> Unit,
-    onThisMonth: () -> Unit,
-    onSelectDate: (LocalDate) -> Unit,
-    onOpenExactAlarmSettings: () -> Unit,
-    onShiftSelected: (ShiftType) -> Unit
-) {
-    Box(Modifier.fillMaxSize()) {
-        LazyColumn(
-            modifier = Modifier.statusBarsPadding(),
-            contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 260.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            item {
-                HeaderCard(
-                    today = scheduler.shiftFor(LocalDate.now()),
-                    tomorrow = scheduler.shiftFor(LocalDate.now().plusDays(1)),
-                    visibleMonth = visibleMonth,
-                    onPreviousMonth = onPreviousMonth,
-                    onNextMonth = onNextMonth,
-                    onThisMonth = onThisMonth,
-                    onOpenExactAlarmSettings = onOpenExactAlarmSettings
-                )
-            }
-            item {
-                MonthSummary(entries)
-            }
-            item {
-                Text(
-                    text = "${visibleMonth.year}年${visibleMonth.monthValue}月排班",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Ink
-                )
-            }
-            items(entries) { entry ->
-                ShiftRow(
-                    entry = entry,
-                    selected = entry.date == selectedDate,
-                    onClick = { onSelectDate(entry.date) }
-                )
-            }
-        }
-
-        ShiftEditor(
-            entry = selectedEntry,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .padding(start = 18.dp, end = 18.dp, bottom = 78.dp),
-            onShiftSelected = onShiftSelected
-        )
-    }
-}
-
-@Composable
-private fun AlarmPage(
-    store: ShiftStore,
-    entry: ShiftEntry,
-    onSetSystemAlarm: (LocalTime, String) -> Unit
-) {
-    val defaultWakeTime = defaultWakeAlarmTime(entry)
-    val defaultPunchTime = defaultPunchAlarmTime(entry)
-    val initialWakeText = defaultWakeTime?.let { store.wakeAlarmTime(entry.type, it).format(timeFormatter) }.orEmpty()
-    val initialPunchText = defaultPunchTime?.let { store.punchAlarmTime(entry.type, it).format(timeFormatter) }.orEmpty()
-    var wakeInput by remember(entry.type) { mutableStateOf(initialWakeText) }
-    var punchInput by remember(entry.type) { mutableStateOf(initialPunchText) }
-    var customDrafts by remember(entry.type) {
-        mutableStateOf(
-            store.customAlarmItems(entry.type).map {
-                AlarmDraft(it.id, it.title, it.time.format(timeFormatter), true)
-            }
-        )
-    }
-    val hasShift = entry.type != ShiftType.REST
-
-    fun persistCustom(next: List<AlarmDraft>) {
-        val validCustomItems = next.mapNotNull { draft ->
-            val parsed = parseTimeInput(draft.timeText)
-            if (parsed != null && draft.title.isNotBlank()) AlarmItem(draft.id, draft.title, parsed) else null
-        }
-        store.setCustomAlarmItems(entry.type, validCustomItems)
-    }
-
-    LazyColumn(
-        modifier = Modifier.statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            AlarmHeaderCard(
-                entry = entry,
-                onAdd = {
-                    val next = customDrafts + AlarmDraft(
-                        id = "custom_${System.currentTimeMillis()}",
-                        title = "自定义闹钟",
-                        timeText = "08:00",
-                        removable = true
-                    )
-                    customDrafts = next
-                    persistCustom(next)
-                }
-            )
-        }
-        item {
-            EditableAlarmCard(
-                title = "起床闹钟",
-                input = wakeInput,
-                enabled = hasShift,
-                removable = false,
-                color = ShiftBlue,
-                onTitleChange = {},
-                onInputChange = {
-                    wakeInput = it
-                    parseTimeInput(it)?.let { parsed -> store.setWakeAlarmTime(entry.type, parsed) }
-                },
-                onAddSystemAlarm = {
-                    parseTimeInput(wakeInput)?.let { onSetSystemAlarm(it, "${entry.type.label} 起床闹钟") }
-                }
-            )
-        }
-        item {
-            EditableAlarmCard(
-                title = "打卡闹钟",
-                input = punchInput,
-                enabled = hasShift,
-                removable = false,
-                color = ShiftGreen,
-                onTitleChange = {},
-                onInputChange = {
-                    punchInput = it
-                    parseTimeInput(it)?.let { parsed -> store.setPunchAlarmTime(entry.type, parsed) }
-                },
-                onAddSystemAlarm = {
-                    parseTimeInput(punchInput)?.let { onSetSystemAlarm(it, "${entry.type.label} 打卡闹钟") }
-                }
-            )
-        }
-        items(customDrafts) { draft ->
-            EditableAlarmCard(
-                title = draft.title,
-                input = draft.timeText,
-                enabled = hasShift,
-                removable = true,
-                color = ShiftPurple,
-                onTitleChange = { nextTitle ->
-                    val next = customDrafts.map {
-                        if (it.id == draft.id) it.copy(title = nextTitle) else it
-                    }
-                    customDrafts = next
-                    persistCustom(next)
-                },
-                onInputChange = { nextTime ->
-                    val next = customDrafts.map {
-                        if (it.id == draft.id) it.copy(timeText = nextTime) else it
-                    }
-                    customDrafts = next
-                    persistCustom(next)
-                },
-                onAddSystemAlarm = {
-                    parseTimeInput(draft.timeText)?.let { onSetSystemAlarm(it, draft.title.ifBlank { "倒班闹钟" }) }
-                },
-                onRemove = {
-                    val next = customDrafts.filterNot { it.id == draft.id }
-                    customDrafts = next
-                    persistCustom(next)
-                }
-            )
-        }
-    }
-}
-
-@Composable
-private fun AlarmHeaderCard(
-    entry: ShiftEntry,
-    onAdd: () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(1.dp, Line)
-    ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "本班闹钟组",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            )
-            Text(
-                text = "匹配：${entry.date.format(dateFormatter)} ${entry.type.label} ${entry.type.timeText()}",
-                color = MutedInk
-            )
-            Text(
-                text = "只保留添加系统闹钟入口，不再使用 App 内部闹钟提醒。",
-                color = SubtleInk
-            )
-            Button(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onAdd,
-                enabled = entry.type != ShiftType.REST,
-                colors = ButtonDefaults.buttonColors(containerColor = ShiftBlue)
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("添加")
-            }
-        }
-    }
-}
-
-@Composable
-private fun EditableAlarmCard(
-    title: String,
-    input: String,
-    enabled: Boolean,
-    removable: Boolean,
-    color: Color,
-    onTitleChange: (String) -> Unit,
-    onInputChange: (String) -> Unit,
-    onAddSystemAlarm: () -> Unit,
-    onRemove: () -> Unit = {}
-) {
-    val parsedTime = parseTimeInput(input)
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(1.dp, Line)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    if (removable) {
-                        OutlinedTextField(
-                            value = title,
-                            onValueChange = onTitleChange,
-                            modifier = Modifier.fillMaxWidth(),
-                            label = { Text("闹钟名称") },
-                            singleLine = true
-                        )
-                    } else {
-                        Text(
-                            text = title,
-                            color = Ink,
-                            fontWeight = FontWeight.Bold,
-                            style = MaterialTheme.typography.titleMedium
-                        )
-                    }
-                }
-                Text(
-                    text = parsedTime?.format(timeFormatter) ?: "--:--",
-                    color = if (enabled) color else SubtleInk,
-                    fontWeight = FontWeight.Bold,
-                    style = MaterialTheme.typography.headlineSmall
-                )
-            }
-            OutlinedTextField(
-                value = input,
-                onValueChange = onInputChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("时间 HH:mm") },
-                singleLine = true,
-                isError = input.isNotBlank() && parsedTime == null
-            )
-            Button(
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onAddSystemAlarm,
-                enabled = parsedTime != null,
-                colors = ButtonDefaults.buttonColors(containerColor = color),
-                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp)
-            ) {
-                Icon(Icons.Filled.Alarm, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.size(8.dp))
-                Text("添加系统闹钟")
-            }
-            if (removable) {
-                OutlinedButton(
-                    onClick = onRemove,
-                    modifier = Modifier.fillMaxWidth(),
-                    border = BorderStroke(1.dp, Line)
-                ) {
-                    Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.size(8.dp))
-                    Text("删除")
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun CalendarPage(
-    entries: List<ShiftEntry>,
-    visibleMonth: YearMonth,
-    onSyncCalendarMonth: (List<ShiftEntry>, YearMonth) -> String,
-    onDeleteCalendarMonth: (YearMonth) -> String
-) {
-    var status by remember { mutableStateOf("尚未同步") }
-    val workDays = entries.count { it.type != ShiftType.REST }
-
-    LazyColumn(
-        modifier = Modifier.statusBarsPadding(),
-        contentPadding = PaddingValues(start = 18.dp, top = 18.dp, end = 18.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
-    ) {
-        item {
-            Card(
-                shape = RoundedCornerShape(22.dp),
-                colors = CardDefaults.cardColors(containerColor = CardSurface),
-                elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-                border = BorderStroke(1.dp, Line)
-            ) {
-                Column(
-                    modifier = Modifier.padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text(
-                        text = "系统日历同步",
-                        style = MaterialTheme.typography.headlineSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Ink
-                    )
-                    Text(
-                        text = "${visibleMonth.year}年${visibleMonth.monthValue}月：${workDays} 个上班日程",
-                        color = MutedInk
-                    )
-                    Text(
-                        text = "同步后会写入系统日历，并添加上班前 12 小时提醒。",
-                        color = SubtleInk
-                    )
-                    Text(
-                        text = "状态：$status",
-                        color = ShiftGreen,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        Button(
-                            modifier = Modifier.weight(1f),
-                            onClick = { status = onSyncCalendarMonth(entries, visibleMonth) },
-                            enabled = workDays > 0,
-                            colors = ButtonDefaults.buttonColors(containerColor = ShiftGreen)
-                        ) {
-                            Icon(Icons.Filled.DateRange, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.size(8.dp))
-                            Text("同步本月")
+            val scope = rememberCoroutineScope()
+            var planner by remember { mutableStateOf<Planner?>(null) }
+            var failed by remember { mutableStateOf(false) }
+            LaunchedEffect(Unit) {
+                val library =
+                    runCatching {
+                            withContext(Dispatchers.IO) { ShiftStore(applicationContext).load() }
                         }
-                        OutlinedButton(
-                            modifier = Modifier.weight(1f),
-                            onClick = { status = onDeleteCalendarMonth(visibleMonth) },
-                            border = BorderStroke(1.dp, Line)
-                        ) {
-                            Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.size(8.dp))
-                            Text("删除本月")
+                        .getOrElse {
+                            failed = true
+                            return@LaunchedEffect
                         }
-                    }
+                planner = Planner(this@MainActivity, scope, library)
+                withContext(Dispatchers.IO) {
+                    ReminderScheduler(applicationContext).scheduleNextThirtyDays()
                 }
             }
+            planner?.let { PlannerApp(it) }
+                ?: Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    if (failed) Text("班表暂时无法读取，请重试。原数据已保留。") else CircularProgressIndicator()
+                }
         }
-        items(entries.filter { it.type != ShiftType.REST }) { entry ->
-            ShiftRow(
-                entry = entry,
-                selected = false,
-                onClick = {}
-            )
+    }
+}
+
+enum class Tab(val title: String, val icon: ImageVector) {
+    HOME("排班", Icons.Outlined.CalendarMonth),
+    TRADES("换班", Icons.Outlined.SwapHoriz),
+    ALARM("闹钟", Icons.Outlined.Alarm),
+    SETTINGS("设置", Icons.Outlined.Settings),
+}
+
+enum class Popup {
+    BOARDS,
+    TEMPLATES,
+    EDIT,
+    STATS,
+    DATE,
+    TRADE,
+    CALENDAR,
+    DUTIES,
+    PAY,
+    COMPARE,
+    FILES,
+    IMAGE,
+    SCAN,
+}
+
+class Planner(val activity: MainActivity, val scope: CoroutineScope, start: Library) {
+    val store = ShiftStore(activity.applicationContext)
+    val repo = HolidayRepository(activity.applicationContext)
+    private val prefs = activity.getSharedPreferences("appearance", 0)
+    var lunar by mutableStateOf(prefs.getBoolean("lunar", true))
+        private set
+
+    fun showLunar(value: Boolean) {
+        lunar = value
+        prefs.edit().putBoolean("lunar", value).apply()
+    }
+
+    var theme by mutableIntStateOf(prefs.getInt("mode", 0))
+
+    fun theme(value: Int) {
+        theme = value
+        prefs.edit().putInt("mode", value).apply()
+    }
+
+    var library by mutableStateOf(start)
+    val board
+        get() = library.current
+
+    var now by mutableStateOf(LocalDateTime.now())
+    val today
+        get() = now.toLocalDate()
+
+    var month by mutableStateOf(YearMonth.from(today))
+    var days by mutableStateOf<Map<LocalDate, HolidayInfo>>(emptyMap())
+    val scheduler by derivedStateOf { ShiftScheduler(board, days) }
+    var tab by mutableStateOf(Tab.HOME)
+    var popup by mutableStateOf<Popup?>(null)
+    // The highlighted calendar date is independent of editor drafts and today's countdown.
+    var calendarDay by mutableStateOf<LocalDate?>(null)
+    var day by mutableStateOf(today)
+    var draft by mutableStateOf(if (start.needsSetup) null else start.current)
+    var settlement by mutableStateOf<Trade?>(null)
+    var refreshing by mutableStateOf(false)
+    var busy by mutableStateOf(false)
+    var update by mutableStateOf<List<YearMonth>>(emptyList())
+
+    fun refreshClock(time: LocalDateTime = LocalDateTime.now()) {
+        val before = today
+        now = time
+        if (before != today && popup == null && (calendarDay == null || calendarDay == before)) {
+            if (day == before) day = today
+            if (month == YearMonth.from(before)) {
+                month = YearMonth.from(today)
+                calendarDay = null
+            }
+        }
+    }
+
+    fun close() {
+        popup = null
+    }
+
+    fun message(s: String) = activity.message(s)
+
+    var creating = false
+        private set
+
+    fun newSchedule(template: Template) {
+        val b = template.create(today)
+        edit(if (template == Template.HYBRID) b else b.withReminder(60))
+        creating = true
+    }
+
+    var draftMonth: YearMonth? = null
+        private set
+
+    fun editScan(b: Board, month: YearMonth) {
+        edit(b)
+        draftMonth = month
+        creating = true
+    }
+
+    fun edit(b: Board) {
+        draftMonth = null
+        creating = false
+        draft = b
+        popup = Popup.EDIT
+    }
+
+    fun swap(date: LocalDate, trade: Trade? = null) {
+        day = date
+        settlement = trade
+        popup = Popup.TRADE
+    }
+
+    fun refresh(year: Int) {
+        if (refreshing) return
+        refreshing = true
+        scope.launch {
+            runCatching { withContext(Dispatchers.IO) { repo.refreshYear(year) } }
+                .onSuccess { result ->
+                    val old = if (library.needsSetup) null else scheduler
+                    days = days.filterKeys { it.year != year } + result.holidays
+                    message(result.message)
+                    if (old != null) recalc(old)
+                }
+                .onFailure { message("更新失败，保留本地数据") }
+            refreshing = false
+        }
+    }
+
+    private suspend fun recalc(old: ShiftScheduler) {
+        val current = scheduler
+        val refs = store.calendarEventRefs()
+        val months =
+            refs.filter { !it.date.isBefore(today) }.map { YearMonth.from(it.date) }.distinct()
+        update =
+            months.filter { m ->
+                current.month(m).any { e ->
+                    val previous = old.shiftFor(e.date)
+                    !e.date.isBefore(today) &&
+                        (old.board.id != current.board.id ||
+                            previous.startsAt != e.startsAt ||
+                            previous.endsAt != e.endsAt ||
+                            previous.place != e.place ||
+                            previous.label != e.label ||
+                            previous.reminderAt != e.reminderAt)
+                }
+            }
+        withContext(Dispatchers.IO) {
+            ReminderScheduler(activity.applicationContext).scheduleNextThirtyDays(true)
+        }
+    }
+
+    fun save(next: Library, dismiss: Boolean = true, onSaved: () -> Unit = {}) {
+        if (busy) {
+            message("上一次操作尚未完成，请稍后重试")
+            return
+        }
+        if (library.needsSetup || next.current != board) {
+            val problem = next.current.validate() ?: ShiftScheduler(next.current, days).conflict()
+            if (problem != null) {
+                message(problem)
+                return
+            }
+        }
+        val old = if (library.needsSetup) null else scheduler
+        busy = true
+        scope.launch {
+            try {
+                withContext(Dispatchers.IO) { store.save(next) }
+                library = next
+                onSaved()
+                if (dismiss) close()
+                if (old?.board?.id != board.id && board.duties.any { !it.off && it.advance >= 0 })
+                    activity.requestNotifications()
+                if (old == null) {
+                    withContext(Dispatchers.IO) {
+                        ReminderScheduler(activity.applicationContext).scheduleNextThirtyDays(true)
+                    }
+                } else if (next.current != old.board) recalc(old)
+            } catch (e: Exception) {
+                message(if (library == next) "已保存，请检查提醒权限" else "保存失败，请重试")
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun sync(months: List<YearMonth>, delete: Boolean = false, future: Boolean = false) {
+        if (busy) return
+        activity.calendars {
+            busy = true
+            scope.launch {
+                val b = board
+                try {
+                    val result =
+                        withContext(Dispatchers.IO) {
+                            val manager = CalendarSyncManager(activity)
+                            months.map { m ->
+                                val entries = ShiftScheduler(b, repo.cachedYear(m.year)).month(m)
+                                if (delete) manager.deleteMonth(m)
+                                else manager.syncMonth(entries, m, future)
+                            }
+                        }
+                    message(
+                        result.firstOrNull { !it.success }?.message
+                            ?: if (result.size == 1) result.first().message
+                            else "已同步 ${result.size} 个月"
+                    )
+                } catch (e: Exception) {
+                    message("日历同步未完成，请检查权限后重试")
+                } finally {
+                    busy = false
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun BottomDock(
-    selectedTab: AppTab,
-    onSelectTab: (AppTab) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp)
-            .navigationBarsPadding(),
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 12.dp),
-        border = BorderStroke(1.dp, Line)
-    ) {
-        NavigationBar(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 74.dp)
-                .padding(horizontal = 6.dp),
-            containerColor = CardSurface,
-            tonalElevation = 0.dp
-        ) {
-            AppTab.entries.forEach { tab ->
-                val selected = selectedTab == tab
-                NavigationBarItem(
-                    selected = selected,
-                    onClick = { onSelectTab(tab) },
-                    icon = {
-                        Icon(
-                            imageVector = tab.icon,
-                            contentDescription = tab.label,
-                            modifier = Modifier.size(22.dp)
+fun PlannerApp(p: Planner) {
+    val night =
+        when (p.theme) {
+            1 -> false
+            2 -> true
+            else -> isSystemInDarkTheme()
+        }
+    val window = p.activity.window
+    SideEffect {
+        WindowCompat.getInsetsController(window, window.decorView).apply {
+            isAppearanceLightStatusBars = !night
+            isAppearanceLightNavigationBars = !night
+        }
+    }
+    DisposableEffect(p) {
+        // Sleep pauses the delay clock. Refresh immediately when the user returns.
+        var paused = false
+        val lifecycle = p.activity.lifecycle
+        val observer =
+            androidx.lifecycle.LifecycleEventObserver { _, event ->
+                if (event == androidx.lifecycle.Lifecycle.Event.ON_PAUSE) paused = true
+                if (paused && event == androidx.lifecycle.Lifecycle.Event.ON_RESUME) {
+                    p.refreshClock()
+                    paused = false
+                }
+            }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(p) {
+        while (true) {
+            delay(1000L * (60 - LocalTime.now().second))
+            p.refreshClock()
+        }
+    }
+    LaunchedEffect(p.month.year, p.today.year, p.day.year, p.library.needsSetup) {
+        val years =
+            setOf(
+                p.month.year,
+                p.today.year,
+                p.today.year + 1,
+                p.today.year - 1,
+                p.day.year,
+                p.day.year + 1,
+            )
+        val dates =
+            withContext(Dispatchers.IO) {
+                years.flatMap { p.repo.cachedYear(it).entries }.associate { it.toPair() }
+            }
+        p.days = p.days + dates
+        if (!p.library.needsSetup && dates.keys.none { it.year == p.month.year })
+            p.refresh(p.month.year)
+    }
+    MaterialTheme(colorScheme = if (night) dark else light, typography = miTypography) {
+        if (p.library.needsSetup) {
+            FirstSchedule(p)
+            if (p.popup == Popup.EDIT) BoardEditor(p)
+            if (p.popup == Popup.FILES) FileSheet(p)
+            if (p.popup == Popup.SCAN) ScanSheet(p)
+            return@MaterialTheme
+        }
+        Scaffold(
+            containerColor = palette.background,
+            bottomBar = {
+                NavigationBar(containerColor = palette.surface, tonalElevation = 0.dp) {
+                    Tab.entries.forEach { t ->
+                        NavigationBarItem(
+                            p.tab == t,
+                            { p.tab = t },
+                            icon = { Icon(t.icon, null) },
+                            label = { Text(t.title) },
+                            colors =
+                                NavigationBarItemDefaults.colors(
+                                    selectedIconColor = palette.primary,
+                                    selectedTextColor = palette.primary,
+                                    indicatorColor = palette.primaryContainer,
+                                    unselectedIconColor = muted,
+                                    unselectedTextColor = muted,
+                                ),
                         )
-                    },
-                    label = { Text(tab.label, fontWeight = FontWeight.Bold) },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = Color.White,
-                        selectedTextColor = ShiftBlue,
-                        indicatorColor = ShiftBlue,
-                        unselectedIconColor = SubtleInk,
-                        unselectedTextColor = MutedInk
-                    ),
-                    alwaysShowLabel = true
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun HeaderCard(
-    today: ShiftEntry,
-    tomorrow: ShiftEntry,
-    visibleMonth: YearMonth,
-    onPreviousMonth: () -> Unit,
-    onNextMonth: () -> Unit,
-    onThisMonth: () -> Unit,
-    onOpenExactAlarmSettings: () -> Unit
-) {
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MonetMist),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        border = BorderStroke(1.dp, Color(0xFFCDE2DC))
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Text(
-                text = "倒班提醒",
-                style = MaterialTheme.typography.headlineSmall,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                ShiftStatusChip(
-                    modifier = Modifier.weight(1f),
-                    label = "今日",
-                    value = "${today.type.label} ${today.type.timeText()}",
-                    color = shiftColor(today.type),
-                    surface = MonetBlue
-                )
-                ShiftStatusChip(
-                    modifier = Modifier.weight(1f),
-                    label = "明日",
-                    value = "${tomorrow.type.label} ${tomorrow.type.timeText()}",
-                    color = shiftColor(tomorrow.type),
-                    surface = MonetLilac
-                )
-            }
-            Text(
-                text = "所有上班班次提前 12 小时提醒，可同步到系统日历。",
-                color = MutedInk
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                OutlinedButton(
-                    modifier = Modifier.width(56.dp),
-                    onClick = onPreviousMonth,
-                    border = BorderStroke(1.dp, Color(0xFFB9D4CE)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ShiftBlue),
-                    contentPadding = PaddingValues(vertical = 12.dp)
-                ) {
-                    Icon(Icons.Filled.ChevronLeft, contentDescription = "上月")
-                }
-                Button(
-                    modifier = Modifier.weight(1f),
-                    onClick = onThisMonth,
-                    colors = ButtonDefaults.buttonColors(containerColor = MonetGold, contentColor = Ink)
-                ) {
-                    Text("${visibleMonth.year}年${visibleMonth.monthValue}月")
-                }
-                OutlinedButton(
-                    modifier = Modifier.width(56.dp),
-                    onClick = onNextMonth,
-                    border = BorderStroke(1.dp, Color(0xFFB9D4CE)),
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = ShiftBlue),
-                    contentPadding = PaddingValues(vertical = 12.dp)
-                ) {
-                    Icon(Icons.Filled.ChevronRight, contentDescription = "下月")
-                }
-            }
-            OutlinedButton(
-                onClick = onOpenExactAlarmSettings,
-                border = BorderStroke(1.dp, Color(0xFFB9D4CE)),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = ShiftBlue)
-            ) {
-                Text("允许精确提醒")
-            }
-        }
-    }
-}
-
-@Composable
-private fun ShiftStatusChip(
-    label: String,
-    value: String,
-    color: Color,
-    surface: Color,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier
-            .background(surface, RoundedCornerShape(16.dp))
-            .padding(12.dp),
-        verticalArrangement = Arrangement.spacedBy(6.dp)
-    ) {
-        Text(label, color = MutedInk, style = MaterialTheme.typography.bodySmall)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier
-                    .size(8.dp)
-                    .background(color, CircleShape)
-            )
-            Spacer(Modifier.size(8.dp))
-            Text(value, color = Ink, fontWeight = FontWeight.Bold, style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-@Composable
-private fun MonthSummary(entries: List<ShiftEntry>) {
-    val totalHours = entries.fold(0) { total, entry ->
-        total + when (entry.type) {
-            ShiftType.DAY, ShiftType.NIGHT -> 12
-            ShiftType.ADMIN -> 8
-            ShiftType.REST -> 0
-        }
-    }
-    Card(
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp),
-        border = BorderStroke(1.dp, Line)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text(
-                text = "月度概览",
-                color = Ink,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SummaryItem("白班", entries.count { it.type == ShiftType.DAY }, ShiftType.DAY, Modifier.weight(1f))
-                SummaryItem("夜班", entries.count { it.type == ShiftType.NIGHT }, ShiftType.NIGHT, Modifier.weight(1f))
-                SummaryItem("行政", entries.count { it.type == ShiftType.ADMIN }, ShiftType.ADMIN, Modifier.weight(1f))
-                SummaryItem("休息", entries.count { it.type == ShiftType.REST }, ShiftType.REST, Modifier.weight(1f))
-            }
-            Text(
-                text = "本月工时：${totalHours}小时",
-                color = Ink,
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.titleMedium
-            )
-        }
-    }
-}
-
-@Composable
-private fun SummaryItem(label: String, count: Int, type: ShiftType, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier
-            .background(shiftSoftColor(type), RoundedCornerShape(14.dp))
-            .padding(vertical = 12.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        Text(label, color = MutedInk, style = MaterialTheme.typography.bodySmall)
-        Text(
-            text = "${count}天",
-            color = shiftColor(type),
-            fontWeight = FontWeight.Bold,
-            style = MaterialTheme.typography.titleMedium
-        )
-    }
-}
-
-@Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun ShiftEditor(
-    entry: ShiftEntry,
-    modifier: Modifier = Modifier,
-    onShiftSelected: (ShiftType) -> Unit
-) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
-        colors = CardDefaults.cardColors(containerColor = CardSurface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp),
-        border = BorderStroke(1.dp, Line)
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                text = "选择班次：${entry.date.format(dateFormatter)} ${entry.type.label}",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = Ink
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                ShiftType.entries.forEach { type ->
-                    val selected = type == entry.type
-                    Button(
-                        onClick = { onShiftSelected(type) },
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = if (selected) shiftColor(type) else shiftSoftColor(type),
-                            contentColor = if (selected) Color.White else shiftColor(type)
-                        ),
-                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp)
-                    ) {
-                        Text(type.label, fontWeight = FontWeight.Bold)
                     }
                 }
+            },
+        ) { inset ->
+            Box(Modifier.padding(inset)) {
+                TabTransition(p.tab) { tab ->
+                    when (tab) {
+                        Tab.HOME -> Home(p)
+                        Tab.TRADES -> Trades(p)
+                        Tab.ALARM -> Alarms(p)
+                        Tab.SETTINGS -> SettingsPage(p)
+                    }
+                }
+                if (p.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
             }
         }
-    }
-}
-
-@Composable
-private fun ShiftRow(
-    entry: ShiftEntry,
-    selected: Boolean,
-    onClick: () -> Unit
-) {
-    val reminder = entry.reminderAt
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (selected) shiftSoftColor(entry.type) else CardSurface
-        ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (selected) 3.dp else 1.dp),
-        border = BorderStroke(1.dp, if (selected) shiftColor(entry.type) else Line)
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    modifier = Modifier
-                        .size(42.dp)
-                        .background(shiftColor(entry.type), CircleShape),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text(entry.type.shortLabel, color = Color.White, fontWeight = FontWeight.Bold)
-                }
-                Spacer(Modifier.size(12.dp))
-                Column {
-                    Text(entry.date.format(dateFormatter), fontWeight = FontWeight.Bold, color = Ink)
-                    Text(entry.type.timeText(), color = MutedInk)
-                }
-            }
-            Column(horizontalAlignment = Alignment.End) {
-                Text(entry.type.label, color = shiftColor(entry.type), fontWeight = FontWeight.Bold)
-                if (reminder != null) {
-                    Text("提醒 ${reminder.toLocalTime().format(timeFormatter)}", color = MutedInk)
-                }
-            }
+        when (p.popup) {
+            Popup.PAY -> PaySheet(p)
+            Popup.COMPARE -> Comparison(p)
+            Popup.FILES -> FileSheet(p)
+            Popup.IMAGE -> ImageSheet(p)
+            Popup.SCAN -> ScanSheet(p)
+            Popup.STATS -> Stats(p)
+            Popup.DATE -> DaySheet(p)
+            Popup.TRADE -> TradeSheet(p)
+            Popup.BOARDS -> Boards(p)
+            Popup.TEMPLATES -> Templates(p)
+            Popup.EDIT -> BoardEditor(p)
+            Popup.CALENDAR -> CalendarSheet(p)
+            Popup.DUTIES -> Duties(p)
+            null -> Unit
         }
-    }
-}
-
-private fun defaultWakeAlarmTime(entry: ShiftEntry): LocalTime? {
-    val startsAt = entry.startsAt ?: return null
-    val minutesBefore = if (entry.type == ShiftType.NIGHT) 120L else 90L
-    return startsAt.minusMinutes(minutesBefore).toLocalTime()
-}
-
-private fun defaultPunchAlarmTime(entry: ShiftEntry): LocalTime? {
-    val startsAt = entry.startsAt ?: return null
-    return startsAt.minusMinutes(10).toLocalTime()
-}
-
-private fun parseTimeInput(input: String): LocalTime? {
-    val parts = input.trim().split(":")
-    if (parts.size != 2) return null
-    val hour = parts[0].toIntOrNull() ?: return null
-    val minute = parts[1].toIntOrNull() ?: return null
-    if (hour !in 0..23 || minute !in 0..59) return null
-    return LocalTime.of(hour, minute)
-}
-
-private fun shiftColor(type: ShiftType): Color {
-    return when (type) {
-        ShiftType.DAY -> ShiftBlue
-        ShiftType.NIGHT -> ShiftPurple
-        ShiftType.ADMIN -> ShiftGreen
-        ShiftType.REST -> SubtleInk
-    }
-}
-
-private fun shiftSoftColor(type: ShiftType): Color {
-    return when (type) {
-        ShiftType.DAY -> Color(0xFFEAF3FF)
-        ShiftType.NIGHT -> Color(0xFFF0EAFE)
-        ShiftType.ADMIN -> Color(0xFFE8F6F0)
-        ShiftType.REST -> Color(0xFFF0F3F7)
+        if (p.update.isNotEmpty() && !p.busy)
+            Confirm(
+                "更新系统日历？",
+                "涉及 ${p.update.joinToString()}。仅替换本应用同步的未来日程。取消后，旧日程仍可能提醒。系统闹钟请另行检查。",
+                { p.update = emptyList() },
+            ) {
+                val list = p.update
+                p.update = emptyList()
+                p.sync(list, future = true)
+            }
     }
 }

@@ -1,110 +1,182 @@
 package com.shiftreminder.app
 
 import android.content.Context
+import androidx.room.Room
+import com.google.gson.Gson
 import java.net.URLDecoder
-import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
-import java.time.LocalDate
-import java.time.LocalTime
+import java.time.*
 
-class ShiftStore(context: Context) {
+data class Library(
+    val boards: List<Board>,
+    val activeId: String,
+    val setup: Boolean = false,
+    val restored: Boolean = false,
+) {
+    val needsSetup
+        get() = isEmpty || restored
+
+    val isEmpty
+        get() = boards.isEmpty()
+
+    val current
+        get() = boards.first { it.id == activeId }
+
+    fun put(board: Board, activate: Boolean = false): Library {
+        val all =
+            if (boards.any { it.id == board.id })
+                boards.map { if (it.id == board.id) board else it }
+            else boards + board
+        return Library(
+            all,
+            if (activate || isEmpty) board.id else activeId,
+            if (activate || isEmpty) false else setup,
+            restored && !activate,
+        )
+    }
+}
+
+class ShiftStore(private val context: Context) {
     private val prefs = context.getSharedPreferences("shift_store", Context.MODE_PRIVATE)
 
-    fun startDate(): LocalDate {
-        return prefs.getString("start_date", null)?.let(LocalDate::parse) ?: LocalDate.now()
-    }
-
-    fun setStartDate(date: LocalDate) {
-        prefs.edit().putString("start_date", date.toString()).apply()
-    }
-
-    fun pattern(): List<ShiftType> {
-        val saved = prefs.getString("pattern", null)
-        return if (saved.isNullOrBlank()) {
-            listOf(ShiftType.DAY, ShiftType.NIGHT, ShiftType.REST, ShiftType.REST, ShiftType.ADMIN)
-        } else {
-            saved.split(",").mapNotNull { value ->
-                runCatching { ShiftType.valueOf(value) }.getOrNull()
-            }.ifEmpty { listOf(ShiftType.DAY, ShiftType.NIGHT, ShiftType.REST, ShiftType.REST, ShiftType.ADMIN) }
+    private fun dao() =
+        synchronized(lock) {
+            (database
+                    ?: Room.databaseBuilder(
+                            context.applicationContext,
+                            ScheduleDatabase::class.java,
+                            "schedules.db",
+                        )
+                        .build()
+                        .also { database = it })
+                .boards()
         }
-    }
 
-    fun setPattern(pattern: List<ShiftType>) {
-        prefs.edit().putString("pattern", pattern.joinToString(",") { it.name }).apply()
-    }
-
-    fun overrides(): Map<LocalDate, ShiftType> {
-        val saved = prefs.getString("overrides", null).orEmpty()
-        if (saved.isBlank()) return emptyMap()
-        return saved.split("|").mapNotNull { item ->
-            val parts = item.split("=")
-            if (parts.size != 2) return@mapNotNull null
-            val date = runCatching { LocalDate.parse(parts[0]) }.getOrNull() ?: return@mapNotNull null
-            val type = runCatching { ShiftType.valueOf(parts[1]) }.getOrNull() ?: return@mapNotNull null
-            date to type
-        }.toMap()
-    }
-
-    fun setOverride(date: LocalDate, type: ShiftType) {
-        val next = overrides().toMutableMap()
-        next[date] = type
-        prefs.edit().putString(
-            "overrides",
-            next.entries.joinToString("|") { "${it.key}=${it.value.name}" }
-        ).apply()
-    }
-
-    fun alarmGroupEnabled(): Boolean {
-        return prefs.getBoolean("alarm_group_enabled", true)
-    }
-
-    fun setAlarmGroupEnabled(enabled: Boolean) {
-        prefs.edit().putBoolean("alarm_group_enabled", enabled).apply()
-    }
-
-    fun wakeAlarmTime(type: ShiftType, defaultTime: LocalTime): LocalTime {
-        return alarmTime("wake_alarm_${type.name}", defaultTime)
-    }
-
-    fun setWakeAlarmTime(type: ShiftType, time: LocalTime) {
-        setAlarmTime("wake_alarm_${type.name}", time)
-    }
-
-    fun punchAlarmTime(type: ShiftType, defaultTime: LocalTime): LocalTime {
-        return alarmTime("punch_alarm_${type.name}", defaultTime)
-    }
-
-    fun setPunchAlarmTime(type: ShiftType, time: LocalTime) {
-        setAlarmTime("punch_alarm_${type.name}", time)
-    }
-
-    private fun alarmTime(key: String, defaultTime: LocalTime): LocalTime {
-        return prefs.getString(key, null)?.let { saved ->
-            runCatching { LocalTime.parse(saved) }.getOrNull()
-        } ?: defaultTime
-    }
-
-    private fun setAlarmTime(key: String, time: LocalTime) {
-        prefs.edit().putString(key, time.toString()).apply()
-    }
-
-    fun customAlarmItems(type: ShiftType): List<AlarmItem> {
-        val saved = prefs.getString("custom_alarms_${type.name}", null).orEmpty()
-        if (saved.isBlank()) return emptyList()
-        return saved.split("|").mapNotNull { item ->
-            val parts = item.split("~")
-            if (parts.size != 3) return@mapNotNull null
-            val title = decode(parts[1])
-            val time = runCatching { LocalTime.parse(parts[2]) }.getOrNull() ?: return@mapNotNull null
-            AlarmItem(parts[0], title, time)
+    fun load(): Library =
+        synchronized(lock) {
+            val rows = dao().read()
+            val restored = context.restoreMarker.exists()
+            if (rows.isEmpty()) {
+                val legacy = migrate() ?: return@synchronized Library(emptyList(), "")
+                return@synchronized legacy.copy(restored = restored).also { save(it) }
+            }
+            val active = rows.first { it.active }
+            Library(
+                rows.map { row ->
+                    val b = gson.fromJson(row.data, Board::class.java)
+                    if (
+                        b.name == "原版倒班" &&
+                            b.sequence == listOf("DAY", "NIGHT", REST, REST, "ADMIN")
+                    )
+                        b.copy(name = Template.ADMIN_ROTATION.title)
+                    else b
+                },
+                active.id,
+                active.showSetup,
+                restored,
+            )
         }
+
+    fun save(library: Library) =
+        synchronized(lock) {
+            require(library.boards.count { it.id == library.activeId } == 1)
+            dao()
+                .save(
+                    library.boards.map { board ->
+                        ScheduleDatabase.Record().apply {
+                            id = board.id
+                            data = gson.toJson(board)
+                            active = board.id == library.activeId
+                            showSetup = library.setup
+                        }
+                    }
+                )
+            if (!library.restored && context.restoreMarker.exists())
+                check(context.restoreMarker.delete())
+        }
+
+    private fun migrate(): Library? {
+        // Calendar sync metadata alone must never create a sample schedule.
+        val values = prefs.all
+        if (values.isEmpty()) return null
+        val date = runCatching { LocalDate.parse(values["start_date"] as? String) }.getOrNull()
+        val original = Template.ADMIN_ROTATION.create(date ?: LocalDate.now())
+        fun time(key: String) =
+            runCatching { LocalTime.parse(prefs.getString(key, null)).format(timeFormatter) }
+                .getOrNull()
+        val types =
+            original.duties.map { duty ->
+                val custom =
+                    (values["custom_alarms_${duty.id}"] as? String)
+                        .orEmpty()
+                        .split("|")
+                        .mapNotNull {
+                            val parts = it.split("~")
+                            if (parts.size != 3) return@mapNotNull null
+                            runCatching {
+                                    Bell(
+                                        URLDecoder.decode(parts[1], "UTF-8"),
+                                        LocalTime.parse(parts[2]).format(timeFormatter),
+                                        parts[0],
+                                    )
+                                }
+                                .getOrNull()
+                        }
+                duty.copy(
+                    wake = time("wake_alarm_${duty.id}"),
+                    punch = time("punch_alarm_${duty.id}"),
+                    alarms = custom,
+                )
+            }
+        val cycle =
+            (values["pattern"] as? String).orEmpty().split(",").filter { key ->
+                types.any { it.id == key }
+            }
+        val changes =
+            (values["overrides"] as? String)
+                .orEmpty()
+                .split("|")
+                .mapNotNull {
+                    val parts = it.split("=")
+                    if (parts.size != 2) return@mapNotNull null
+                    runCatching {
+                            LocalDate.parse(parts[0]).toString() to
+                                Change(types.first { t -> t.id == parts[1] })
+                        }
+                        .getOrNull()
+                }
+                .toMap()
+        if (
+            date == null &&
+                cycle.isEmpty() &&
+                changes.isEmpty() &&
+                types.none { it.wake != null || it.punch != null || it.alarms.isNotEmpty() }
+        )
+            return null
+        val board =
+            original.copy(
+                name = if (cycle.isEmpty() || cycle == original.sequence) original.name else "我的班表",
+                sequence = cycle.ifEmpty { original.sequence },
+                duties = types,
+                changes = changes,
+            )
+        return Library(listOf(board), board.id, true)
     }
 
-    fun setCustomAlarmItems(type: ShiftType, items: List<AlarmItem>) {
-        val saved = items.joinToString("|") { item ->
-            "${item.id}~${encode(item.title)}~${item.time}"
-        }
-        prefs.edit().putString("custom_alarms_${type.name}", saved).apply()
+    fun scheduler(): ShiftScheduler? {
+        val library = load()
+        if (library.needsSetup) return null
+        val year = LocalDate.now().year
+        val repository = HolidayRepository(context)
+        return ShiftScheduler(
+            library.current,
+            repository.cachedYear(year) + repository.cachedYear(year + 1),
+        )
+    }
+
+    companion object {
+        private val lock = Any()
+        private val gson = Gson()
+        @Volatile private var database: ScheduleDatabase? = null
     }
 
     fun calendarEventRefs(): List<CalendarEventRef> {
@@ -114,32 +186,15 @@ class ShiftStore(context: Context) {
             val parts = item.split("=")
             if (parts.size != 2) return@mapNotNull null
             val id = parts[0].toLongOrNull() ?: return@mapNotNull null
-            val date = runCatching { LocalDate.parse(parts[1]) }.getOrNull() ?: return@mapNotNull null
+            val date =
+                runCatching { LocalDate.parse(parts[1]) }.getOrNull() ?: return@mapNotNull null
             CalendarEventRef(id, date)
         }
     }
 
-    fun addCalendarEventRefs(refs: List<CalendarEventRef>) {
-        val merged = (calendarEventRefs() + refs).distinctBy { it.id }
-        setCalendarEventRefs(merged)
-    }
-
-    fun removeCalendarEventRefs(ids: Set<Long>) {
-        setCalendarEventRefs(calendarEventRefs().filterNot { it.id in ids })
-    }
-
-    private fun setCalendarEventRefs(refs: List<CalendarEventRef>) {
+    fun replaceRefs(removed: Set<Long>, created: List<CalendarEventRef>) {
+        val refs = calendarEventRefs().filterNot { it.id in removed } + created
         val saved = refs.joinToString("|") { "${it.id}=${it.date}" }
         prefs.edit().putString("calendar_event_refs", saved).apply()
     }
-
-    private fun encode(value: String): String {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8.name())
-    }
-
-    private fun decode(value: String): String {
-        return URLDecoder.decode(value, StandardCharsets.UTF_8.name())
-    }
-
-    fun scheduler(): ShiftScheduler = ShiftScheduler(startDate(), pattern(), overrides())
 }

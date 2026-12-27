@@ -1,4 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">倒班提醒</string>
+    <string name="widget_large_title">倒班提醒 · 时钟</string>
+    <string name="widget_large_description">实时时钟、上下班倒计时、班次进度和今明两天的排班</string>
+    <string name="widget_translucent_title">倒班提醒 · 时钟半透明</string>
 </resources>

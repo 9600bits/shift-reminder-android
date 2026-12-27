@@ -1,16 +1,23 @@
 package com.shiftreminder.app
 
-import android.content.BroadcastReceiver
-import android.content.Context
-import android.content.Intent
-import java.time.LocalDate
+import android.content.*
+import java.time.*
+import kotlin.concurrent.thread
 
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        val date = intent.getStringExtra("date")?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            ?: LocalDate.now()
-        val type = intent.getStringExtra("shift")?.let { runCatching { ShiftType.valueOf(it) }.getOrNull() }
-            ?: ShiftType.DAY
-        showShiftNotification(context, ShiftEntry(date, type))
+        val day =
+            runCatching { LocalDate.parse(intent.getStringExtra("date")) }.getOrNull() ?: return
+        val result = goAsync()
+        thread {
+            try {
+                val entry = ShiftStore(context).scheduler()?.shiftFor(day) ?: return@thread
+                if (entry.acceptsReminder(intent.getStringExtra("when"), LocalDateTime.now())) {
+                    showShiftNotification(context, entry)
+                }
+            } finally {
+                result.finish()
+            }
+        }
     }
 }

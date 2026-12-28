@@ -1,5 +1,9 @@
 # 倒班提醒 v3.3.3
 
+在手机上安排轮班、换班和上班提醒，查看工时和休息日。支持手动排班、离线识别班表截图和桌面小组件。
+
+[下载最新版本](https://github.com/9600bits/shift-reminder-android/releases/latest) · [使用说明](使用说明.md) · [MIT 许可证](LICENSE)
+
 适用于 Android 8.0 及以上，包名 com.shiftreminder.app，版本号 18。使用 Kotlin、Jetpack Compose、Material 3 与 Room 构建。应用内使用小米 MiSans 字体，支持浅色、深色或跟随系统。
 
 ## 第一次使用
@@ -114,8 +118,11 @@ Debug APK 在 app/build/outputs/apk/debug/app-debug.apk，正式 APK 在 app/bui
 
 自动测试覆盖周期、跨夜、调休、手动覆盖、换班和还班、Room 迁移、提醒重排、日历写入和界面。Robolectric 的 Android 15 渲染结果位于 app/build/screens，使用示例排班数据。系统省电限制、真实手机的定时送达和第三方日历行为需在目标设备确认。
 
-## 数据与字体
+## 开源协议与第三方资源
 
-- [小米 MiSans 官方下载与许可说明](https://hyperos.mi.com/font/zh/download/)。本应用内嵌未修改的 MiSans VF 可变字体，权利归小米所有。
-- [holiday-cn](https://github.com/NateScarlet/holiday-cn) 提供放假调休数据，原始 JSON 保留了对应通知链接。另有 Timor、JieJiaRi 作为在线备用来源。
+项目原创代码采用 [MIT 许可证](LICENSE)。允许使用、修改、商用和分发，分发时请保留版权声明和许可文本。第三方字体、数据和依赖遵循各自的许可。
+
+- 本应用使用未修改的小米 MiSans VF 可变字体，权利归小米所有。该字体仅作为应用内嵌资源使用，不适用本项目的 MIT 许可证。请勿单独分发、修改或再许可字体。详情见[小米 MiSans 官方许可说明](https://hyperos.mi.com/font/zh/download/)。
+- [lunar-java](https://github.com/6tail/lunar-java) 用于计算农历和节气，详见[许可声明](app/src/main/assets/lunar-LICENSE.txt)。
+- [holiday-cn](https://github.com/NateScarlet/holiday-cn) 提供放假调休数据，详见[许可声明](app/src/main/assets/holiday-cn-LICENSE.txt)。原始 JSON 保留了对应通知链接。另有 Timor、JieJiaRi 作为在线备用来源。
 - 周期参考 [倒班排班表生成器](https://ugloom.com/tools/shift-schedule) 与 [Shift plan](https://en.wikipedia.org/wiki/Shift_plan)，实际班次时间以个人设置为准。

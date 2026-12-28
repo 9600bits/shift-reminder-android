@@ -26,7 +26,7 @@ fun ManualMonth(
     var dutyId by remember { mutableStateOf<String?>(board.workDuties.first().id) }
     val duty = dutyId?.let { board.duty(it) }
     val schedule = ShiftScheduler(board)
-    Caption("先选班次，再轻点多个日期排班。选「清除」可撤回。未排班不算休息，换班及出勤记录请长按首页日期修改。")
+    Caption("先选班次，再轻点多个日期排班。选「清除」可撤回。未排班不算休息，标为「已记」的单日安排、换班及出勤记录请长按首页日期查看。")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         board.duties.forEach { d -> Choice(d.name, d.id == dutyId, ink(d.color)) { dutyId = d.id } }
         Choice("清除", duty == null) { dutyId = null }
@@ -43,8 +43,7 @@ fun ManualMonth(
                     else {
                         val day = month.atDay(n)
                         val entry = schedule.shiftFor(day)
-                        val locked =
-                            entry.trade != null || entry.attendance != null || entry.note != null
+                        val locked = board.isManualDayProtected(entry)
                         val c = if (entry.pending) muted else ink(entry.type.color)
                         Column(
                             Modifier.weight(1f)

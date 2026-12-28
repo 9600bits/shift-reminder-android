@@ -32,13 +32,18 @@ class ReminderScheduler(private val context: Context) {
         }
     }
 
-    fun scheduleNextThirtyDays(clear: Boolean = false) =
+    fun scheduleNextThirtyDays(clear: Boolean = false, previous: ShiftScheduler? = null) =
         synchronized(ReminderScheduler::class.java) {
             val scheduler = store.scheduler() ?: return@synchronized
             ensureChannel()
             val today = LocalDate.now()
             val entries = scheduler.range(today, 30)
-            if (clear) entries.forEach { cancel(it.date) }
+            // A fee, note or alarm-clock edit must not dismiss an already delivered reminder.
+            if (clear)
+                entries.forEach { entry ->
+                    if (previous == null || !entry.sameScheduleAs(previous.shiftFor(entry.date)))
+                        cancel(entry.date)
+                }
             val refresh =
                 PendingIntent.getBroadcast(
                     context,

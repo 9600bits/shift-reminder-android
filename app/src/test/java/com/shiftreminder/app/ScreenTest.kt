@@ -227,6 +227,22 @@ class ScreenTest {
             render("returned")
             val owner =
                 ((root as android.view.ViewGroup).getChildAt(0) as RootForTest).semanticsOwner
+            fun hasText(node: SemanticsNode, prefix: String): Boolean =
+                node.config.getOrNull(SemanticsProperties.Text)?.any {
+                    it.text.startsWith(prefix)
+                } == true || node.children.any { hasText(it, prefix) }
+
+            val workingTime = p.now
+            p.now = monday.atTime(9, 29, 59)
+            render("home-before")
+            check(!hasText(owner.rootSemanticsNode, "距上班"))
+            p.now = monday.atTime(9, 30)
+            render("home-counting")
+            check(hasText(owner.rootSemanticsNode, "距上班"))
+            p.now = workingTime
+            repeat(3) { settle() }
+            check(hasText(owner.rootSemanticsNode, "距下班"))
+
             fun clickControl(label: String) {
                 val node = checkNotNull(find(owner.rootSemanticsNode, label))
                 check(

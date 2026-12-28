@@ -343,7 +343,9 @@ private fun Today(p: Planner) {
     val end = e.endsAt
     val working = start != null && end != null && !p.now.isBefore(start) && p.now.isBefore(end)
     val next = p.scheduler.next(p.now)
-    val target = if (working) end else next?.startsAt
+    val target =
+        if (working) end
+        else next?.startsAt?.takeIf { it <= p.now.plus(startCountdownWindow) }
     val mins = target?.let { (ChronoUnit.SECONDS.between(p.now, it) + 59) / 60 } ?: 0L
     val color = ink(e.type.color)
     val tomorrow = p.scheduler.shiftFor(p.today.plusDays(1))
@@ -383,7 +385,11 @@ private fun Today(p: Planner) {
                         modifier = Modifier.weight(1f, fill = false),
                     )
                     if (e.place != null)
-                        Surface(shape = CircleShape, color = color.copy(alpha = .12f)) {
+                        Surface(
+                            modifier = Modifier.widthIn(max = 132.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = color.copy(alpha = .12f),
+                        ) {
                             Row(
                                 Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically,
@@ -397,6 +403,8 @@ private fun Today(p: Planner) {
                                 )
                                 Text(
                                     " ${e.place.label}",
+                                    maxLines = 2,
+                                    overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                                     color = color,
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -561,7 +569,9 @@ fun Stats(p: Planner) {
             p.popup = Popup.PAY
         }
         groups.forEach { (name, list) -> Line(name, "${list.size} 天") }
-        Workplace.entries.forEach { w -> Line(w.label, "${all.count{it.place==w}} 天") }
+        (Workplace.builtIn + p.board.customPlaces.orEmpty()).forEach { w ->
+            Line(w.label, "${all.count{it.place==w}} 天")
+        }
         HorizontalDivider()
         Line("换班涉及", "${all.count{it.trade!=null}} 天")
         val deals =

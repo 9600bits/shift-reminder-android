@@ -6,6 +6,7 @@ import java.time.temporal.ChronoUnit
 import java.util.UUID
 
 const val REST = "REST"
+internal val startCountdownWindow = Duration.ofMinutes(30)
 
 fun uid() = UUID.randomUUID().toString()
 
@@ -18,29 +19,6 @@ fun hoursText(minutes: Long) =
     if (minutes % 60 == 0L) "${minutes / 60} 小时" else "${minutes / 60} 小时 ${minutes % 60} 分"
 
 data class HolidayInfo(val date: LocalDate, val name: String, val isHoliday: Boolean)
-
-enum class Workplace(val label: String) {
-    SITE("现场上班"),
-    HOME("居家上班"),
-    TRIP("出差"),
-}
-
-data class LocationRule(
-    val regular: Boolean = false,
-    val weekend: Boolean = false,
-    val holiday: Boolean = false,
-    val makeup: Boolean = false,
-) {
-    fun resolve(day: LocalDate, info: HolidayInfo?): Workplace {
-        val home =
-            when {
-                info != null -> if (info.isHoliday) holiday else makeup
-                day.dayOfWeek.value >= 6 -> weekend
-                else -> regular
-            }
-        return if (home) Workplace.HOME else Workplace.SITE
-    }
-}
 
 data class Bell(val name: String, val time: String, val id: String = uid())
 
@@ -153,6 +131,7 @@ data class Board(
     val id: String = uid(),
     val manual: Boolean = false,
     val pay: PayRates? = null,
+    val customPlaces: List<Workplace>? = null,
 ) {
     val workDuties: List<Duty>
         get() =
@@ -183,6 +162,36 @@ data class Board(
         )
 
     fun trade(day: LocalDate) = trades.firstOrNull { it.leg(day.toString()) != null }
+
+    fun isManualDayProtected(entry: ShiftEntry): Boolean {
+        val change = changes[entry.date.toString()]
+        return entry.trade != null ||
+            change != null &&
+                (change.attendance != null ||
+                    change.note != null ||
+                    change.place != null ||
+                    !change.followDuty)
+    }
+
+    // A night shift can cross a year boundary into a holiday or makeup day.
+    fun exceptionYears(): Set<Int> {
+        if (!weekly || !followHolidays) return emptySet()
+        return buildSet {
+            fun include(key: String) {
+                val d = LocalDate.parse(key)
+                add(d.year)
+                add(d.minusDays(1).year)
+                add(d.plusDays(1).year)
+            }
+            changes.keys.forEach(::include)
+            trades
+                .filterNot { it.canceled }
+                .forEach {
+                    include(it.first.date)
+                    it.payback?.let { leg -> include(leg.date) }
+                }
+        }
+    }
 
     fun position(day: LocalDate): Int =
         if (weekly) day.dayOfWeek.value - 1
@@ -260,6 +269,15 @@ data class ShiftEntry(
         val start = startsAt ?: return false
         return if (type.advance == 0) now < minOf(start.plusMinutes(15), endsAt!!) else now < start
     }
+
+    // These are the fields visible in a notification or a synced calendar event.
+    fun sameScheduleAs(other: ShiftEntry) =
+        date == other.date &&
+            startsAt == other.startsAt &&
+            endsAt == other.endsAt &&
+            place == other.place &&
+            label == other.label &&
+            reminderAt == other.reminderAt
 
     fun reminderText() =
         "${date.format(dateFormatter)} ${label} ${type.interval} · ${place?.label.orEmpty()}"
@@ -443,7 +461,8 @@ enum class Template(
                     d,
                     n,
                     rule =
-                        if (this == HYBRID) LocationRule(weekend = true, holiday = true)
+                        if (this == HYBRID)
+                            LocationRule(weekend = Workplace.HOME, holiday = Workplace.HOME)
                         else LocationRule(),
                 ),
                 Duty(
@@ -454,7 +473,7 @@ enum class Template(
                     if (this == THREE_SHIFTS) "00:00" else n,
                     d,
                     this != THREE_SHIFTS,
-                    if (this == HYBRID) LocationRule(true, true, true, true) else LocationRule(),
+                    if (this == HYBRID) LocationRule.all(Workplace.HOME) else LocationRule(),
                 ),
                 Duty(REST, "休息", "休", 2),
                 Duty("ADMIN", "行政班", "行", 3, "08:30", "17:30", breakMinutes = 60),

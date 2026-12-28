@@ -157,12 +157,10 @@ private fun DutyPicker(board: Board, duty: Duty, includeRest: Boolean = true, se
 }
 
 @Composable
-private fun Locations(place: Workplace?, change: (Workplace?) -> Unit) {
+private fun Locations(board: Board, place: Workplace?, change: (Workplace?) -> Unit) {
     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         Choice("自动", place == null) { change(null) }
-        Workplace.entries
-            .filterNot { it == Workplace.TRIP }
-            .forEach { w -> Choice(w.label, w == place) { change(w) } }
+        board.locations.forEach { w -> Choice(w.label, w == place) { change(w) } }
     }
 }
 
@@ -171,9 +169,7 @@ fun DaySheet(p: Planner) {
     val e = p.scheduler.shiftFor(p.day)
     val previous = p.scheduler.shiftFor(p.day.minusDays(1))
     val saved = p.board.changes[p.day.toString()]
-    var duty by remember {
-        mutableStateOf(if (saved?.followDuty == true) e.type else saved?.duty ?: e.type)
-    }
+    var duty by remember { mutableStateOf(p.board.editableDuty(saved, e)) }
     var attendance by remember { mutableStateOf(saved?.attendance) }
     var note by remember { mutableStateOf(saved?.note.orEmpty()) }
     var extra by remember {
@@ -189,10 +185,20 @@ fun DaySheet(p: Planner) {
         }
     val valid =
         (attendance == null || !duty.off) && (attendance != Attendance.EXTRA || minutes in 1..1440)
-    var place by remember { mutableStateOf(p.board.changes[p.day.toString()]?.place) }
+    var place by remember {
+        mutableStateOf(
+            if (e.trade == null) saved?.place else e.trade.leg(p.day.toString())?.after?.place
+        )
+    }
     val key = p.day.toString()
     val applyChange: (@Composable () -> Unit)? =
-        if (e.trade != null) null
+        if (e.trade != null && !e.type.off)
+            ({
+                Action("保存换班地点", !p.busy) {
+                    p.save(p.library.put(p.board.updateTradePlace(p.day, place)))
+                }
+            })
+        else if (e.trade != null) null
         else
             ({
                 Action("保存当天安排", valid && duty.valid && !p.busy) {
@@ -206,6 +212,12 @@ fun DaySheet(p: Planner) {
                                     minutes,
                                     note.trim().ifBlank { null },
                                     wholeExtra,
+                                    followDuty =
+                                        attendance == null &&
+                                            duty == p.board.duty(duty.id) &&
+                                            (saved == null ||
+                                                saved.followDuty ||
+                                                saved.duty.id != duty.id),
                                 ))
                     p.save(p.library.put(p.board.copy(changes = changes)))
                 }
@@ -216,6 +228,11 @@ fun DaySheet(p: Planner) {
         if (e.info != null) Caption(e.info.name + if (e.info.isHoliday) " · 放假" else " · 调休补班")
         if (e.trade != null) {
             Caption("与 ${e.trade.person} 的换班记录  ·  ${e.trade.kind.label}")
+            if (!e.type.off) {
+                Label("工作地点")
+                Locations(p.board, place) { place = it }
+                Caption("当日地点  ·  ${(place ?: e.type.rule.resolve(p.day, e.info)).label}")
+            }
             Action("查看换班记录") {
                 p.tab = Tab.TRADES
                 p.close()
@@ -244,7 +261,7 @@ fun DaySheet(p: Planner) {
                 PairTime(duty) { duty = it }
                 if (attendance != Attendance.TRAVEL) {
                     Label("工作地点")
-                    Locations(place) { place = it }
+                    Locations(p.board, place) { place = it }
                     Caption("当日地点  ·  ${(place ?: duty.rule.resolve(p.day,e.info)).label}")
                 }
             }
@@ -278,7 +295,10 @@ fun TradeSheet(p: Planner) {
         }
     var work by
         remember(p.day, kind) {
-            mutableStateOf(p.board.duties.first { !it.off && it.id != current.type.id })
+            mutableStateOf(
+                p.board.workDuties.firstOrNull { it.id != current.type.id }
+                    ?: p.board.workDuties.first()
+            )
         }
     var place by remember(p.day, kind) { mutableStateOf<Workplace?>(null) }
     val after = if (kind == Deal.ASK) Change(p.board.duty(REST)) else Change(work, place)
@@ -332,7 +352,8 @@ fun TradeSheet(p: Planner) {
             Label("我实际上的班")
             DutyPicker(p.board, work, false) { work = it }
             Caption(work.interval)
-            Locations(place) { place = it }
+            Label("工作地点")
+            Locations(p.board, place) { place = it }
         } else Caption("当前班次由同事接替，当天改为休息。")
         if (error != null) Text(error, color = palette.error)
         Field("备注（选填）", note) { note = it }

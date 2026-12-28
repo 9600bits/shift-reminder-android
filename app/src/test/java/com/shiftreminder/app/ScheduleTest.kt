@@ -182,7 +182,7 @@ class ScheduleTest {
     @Test
     fun editedRuleAppliesOnlyToAutomaticLocation() {
         val override = board.duty("DAY").copy(start = "11:00")
-        val day = board.duty("DAY").copy(rule = LocationRule(true, true, true, true))
+        val day = board.duty("DAY").copy(rule = LocationRule.all(Workplace.HOME))
         val automatic = board.edit(day).copy(changes = mapOf(start.toString() to Change(override)))
         val manual =
             automatic.copy(changes = mapOf(start.toString() to Change(override, Workplace.SITE)))

@@ -55,6 +55,10 @@ class ShiftStore(private val context: Context) {
         synchronized(lock) {
             val rows = dao().read()
             val restored = context.restoreMarker.exists()
+            // Provider row IDs are local to the old device. Keep legacy schedule preferences.
+            if (restored && prefs.contains("calendar_event_refs")) {
+                check(prefs.edit().remove("calendar_event_refs").commit())
+            }
             if (rows.isEmpty()) {
                 val legacy = migrate() ?: return@synchronized Library(emptyList(), "")
                 return@synchronized legacy.copy(restored = restored).also { save(it) }
@@ -74,6 +78,14 @@ class ShiftStore(private val context: Context) {
                 active.showSetup,
                 restored,
             )
+        }
+
+    // A second activity can still hold an earlier copy of all boards.
+    fun saveIfCurrent(expected: Library, next: Library): Boolean =
+        synchronized(lock) {
+            if (load() != expected) return@synchronized false
+            save(next)
+            true
         }
 
     fun save(library: Library) =
@@ -169,7 +181,9 @@ class ShiftStore(private val context: Context) {
         val repository = HolidayRepository(context)
         return ShiftScheduler(
             library.current,
-            repository.cachedYear(year) + repository.cachedYear(year + 1),
+            repository.cachedYear(year - 1) +
+                repository.cachedYear(year) +
+                repository.cachedYear(year + 1),
         )
     }
 

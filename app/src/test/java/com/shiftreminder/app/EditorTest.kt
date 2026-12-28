@@ -41,7 +41,8 @@ class EditorTest {
     private fun verifySize(compact: Boolean) {
         val controller = Robolectric.buildActivity(MainActivity::class.java).setup()
         val a = controller.get()
-        val duty = Template.HYBRID.create(LocalDate.now()).duty("DAY")
+        val board = Template.HYBRID.create(LocalDate.now())
+        val duty = board.duty("DAY")
         var saved: Duty? = null
         a.setContentView(
             ComposeView(a).apply {
@@ -55,7 +56,7 @@ class EditorTest {
                             )
                     ) {
                         MaterialTheme(colorScheme = light, typography = miTypography) {
-                            DutyEditor(duty, {}) { saved = it }
+                            DutyEditor(board, duty, {}) { saved = it.duty("DAY") }
                         }
                     }
                 }

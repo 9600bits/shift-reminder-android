@@ -71,7 +71,7 @@ fun FileSheet(p: Planner) {
                     preview =
                         withContext(Dispatchers.IO) {
                             checkNotNull(p.activity.contentResolver.openInputStream(uri)).use {
-                                Archives.decode(it)
+                                Archives.decode(it, p.repo::cachedYear)
                             }
                         }
                 }
@@ -142,7 +142,9 @@ fun FileSheet(p: Planner) {
         if (!library.needsSetup) {
             HorizontalDivider()
             Label("分享 · " + p.board.name)
-            Caption("包含班表名称、班次和工作地点规则。手动班表还包含日期安排。排除换班、出勤标记、备注、闹钟和工资。")
+            Caption("包含班表名称、班次和工作地点规则（含使用中的自定义地点名称）。手动班表还包含日期安排。排除换班、出勤标记、备注、闹钟和工资。")
+            if (remember(p.board) { !p.board.shareable().customPlaces.isNullOrEmpty() })
+                Caption("含自定义地点，接收方需使用 v3.3.0 或更新版本。")
             Line("保存班表文件", "JSON", Icons.Outlined.Download) {
                 if (!p.busy) export.launch("班表-${p.today}.json")
             }

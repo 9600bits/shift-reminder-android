@@ -66,9 +66,12 @@ class MigrationTest {
             store.save(library)
             prefs.edit().putString("pattern", "REST").commit()
             assertEquals(library, ShiftStore(app).load())
+            assertTrue(store.calendarEventRefs().isNotEmpty())
             app.restoreMarker.createNewFile()
             val restored = store.load()
             assertTrue(restored.needsSetup)
+            assertTrue(store.calendarEventRefs().isEmpty())
+            assertEquals("REST", prefs.getString("pattern", null))
             assertEquals(library.boards, restored.boards)
             assertNull(store.scheduler())
             val extra = Template.SIX_DAYS.create(LocalDate.now())
@@ -97,6 +100,30 @@ class MigrationTest {
             store.save(library.put(silent, true))
             reminder.scheduleNextThirtyDays(true)
             assertEquals(1, manager.scheduledAlarms.size)
+            val office = Workplace.custom("总部")
+            val withPlaces =
+                b.addPlace(office).edit(b.duty("DAY").copy(rule = LocationRule.all(office)))
+            val next = library.put(withPlaces, true)
+            assertTrue(store.saveIfCurrent(library.put(silent, true), next))
+            assertFalse(store.saveIfCurrent(library, library))
+            assertEquals(next, ShiftStore(app).load())
+            assertEquals(
+                office,
+                ShiftStore(app).scheduler()!!.shiftFor(LocalDate.parse(b.anchor)).place,
+            )
+            val day = withPlaces.duty("DAY")
+            val records =
+                (1L..3500L).associate { index ->
+                    LocalDate.of(2026, 1, 1).plusDays(index).toString() to
+                        Change(day, office, note = "备注".repeat(58))
+                }
+            val large =
+                next.put(withPlaces.copy(manual = true, sequence = listOf(REST), changes = records))
+            val backup = Archives.encode(large, true)
+            assertTrue(backup.size > 2 * 1024 * 1024)
+            val copied = Archives.decode(backup.inputStream()).mergeInto(Library(emptyList(), ""))
+            store.save(copied)
+            assertEquals(copied, ShiftStore(app).load())
         }
         Thread(task).start()
         task.get()

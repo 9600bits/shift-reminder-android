@@ -11,6 +11,9 @@
 -keep class com.shiftreminder.app.PayRates { *; }
 -keep class com.shiftreminder.app.Attendance { *; }
 -keep class com.shiftreminder.app.Workplace { *; }
+-keepattributes *Annotation*
+-keep class com.shiftreminder.app.WorkplaceAdapter { *; }
+-keep class com.shiftreminder.app.RulePlaceAdapter { *; }
 -keep class com.shiftreminder.app.Deal { *; }
 
 # Room looks up the generated database implementation by name.

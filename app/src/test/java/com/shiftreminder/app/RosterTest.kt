@@ -132,4 +132,41 @@ class RosterTest {
         assertEquals(7, person.codes.size)
         assertEquals("夜", person.codes[6])
     }
+
+    @Test
+    fun trailingDaysFromNextMonthCannotOverwriteDayOne() {
+        val table =
+            parse(
+                "2026年12月",
+                "30 1 2 3 4 5 6",
+                "休 白 夜 休 休 白 夜",
+                "7 8 9 10 11 12 13",
+                "休 休 白 夜 休 休 白",
+                "21 22 23 24 25 26 27",
+                "夜 休 休 白 夜 休 休",
+                "28 29 30 31 1 2 3",
+                "白 夜 休 休 夜 白 白",
+            )
+        val calendar = table.options.getValue(RosterFormat.CALENDAR).single()
+        assertEquals("白", calendar.codes[1])
+        assertEquals("夜", calendar.codes[29])
+        assertEquals("休", calendar.codes[31])
+        assertTrue(calendar.uncertain.isEmpty())
+    }
+
+    @Test
+    fun multiPersonCalendarIncludesTheLastPartialWeek() {
+        val table =
+            parse(
+                "2026年12月",
+                "30 1 2 3 4 5 6",
+                "周末 李明 小周 小王 李明 小周 小王",
+                "21 22 23 24 25 26 27",
+                "小陈 李明 小陈 小陈 小陈 小周 小周",
+                "28 29 30 31 1 2 3",
+                "李明 小周 小王 李明 小王 小周 李明",
+            )
+        val li = table.options.getValue(RosterFormat.GRID_NAMES).single { it.name == "李明" }
+        assertEquals(setOf(1, 4, 22, 28, 31), li.codes.keys)
+    }
 }

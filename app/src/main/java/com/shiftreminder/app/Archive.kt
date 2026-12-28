@@ -5,6 +5,7 @@ import java.io.InputStream
 import java.time.*
 
 private const val FORMAT = "shift-reminder/1"
+private const val PLACE_FORMAT = "shift-reminder/2"
 private const val LIMIT = 16 * 1024 * 1024
 
 // Only schedule data is portable. Calendar event IDs and system permissions belong to the device.
@@ -46,19 +47,23 @@ fun Board.shareable(): Board {
         if (manual)
             changes.mapValues { (_, c) ->
                 Change(
-                    stripped(if (c.followDuty) duty(c.duty.id) else c.duty),
+                    stripped(
+                        if (c.followDuty) duty(c.duty.id)
+                        else c.duty.copy(rule = duty(c.duty.id).rule)
+                    ),
                     c.place,
                     followDuty = c.followDuty,
                 )
             }
         else emptyMap()
     return copy(
-        id = "schedule",
-        duties = duties.map(::stripped),
-        changes = dates,
-        trades = emptyList(),
-        pay = null,
-    )
+            id = "schedule",
+            duties = duties.map(::stripped),
+            changes = dates,
+            trades = emptyList(),
+            pay = null,
+        )
+        .withUsedPlaces()
 }
 
 object Archives {
@@ -68,12 +73,20 @@ object Archives {
         val data =
             if (backup) Archive(FORMAT, "backup", library.boards, library.activeId)
             else Archive(FORMAT, "schedule", listOf(library.current.shareable()), "schedule")
-        val bytes = gson.toJson(data).toByteArray()
+        // Older clients would silently read a custom place as "SITE".
+        val output =
+            if (data.boards.any { !it.customPlaces.isNullOrEmpty() })
+                data.copy(format = PLACE_FORMAT)
+            else data
+        val bytes = gson.toJson(output).toByteArray()
         require(bytes.size <= LIMIT)
         return bytes
     }
 
-    fun decode(stream: InputStream): Archive {
+    fun decode(
+        stream: InputStream,
+        holidaysForYear: (Int) -> Map<LocalDate, HolidayInfo> = { emptyMap() },
+    ): Archive {
         val buffer = java.io.ByteArrayOutputStream()
         val block = ByteArray(8192)
         while (true) {
@@ -84,7 +97,7 @@ object Archives {
         }
         val data = gson.fromJson(buffer.toString("UTF-8"), Archive::class.java)
         require(
-            data.format == FORMAT &&
+            (data.format == FORMAT || data.format == PLACE_FORMAT) &&
                 (data.backup || data.kind == "schedule" && data.boards.size == 1)
         )
         require(
@@ -92,12 +105,15 @@ object Archives {
                 data.boards.map { it.id }.distinct().size == data.boards.size
         )
         require(data.boards.any { it.id == data.activeId })
-        data.boards.forEach { validate(it) }
+        val years = mutableMapOf<Int, Map<LocalDate, HolidayInfo>>()
+        data.boards.forEach { board ->
+            validate(board) { year -> years.getOrPut(year) { holidaysForYear(year) } }
+        }
         return if (data.backup) data
         else data.copy(boards = listOf(data.boards.single().shareable()), activeId = "schedule")
     }
 
-    private fun validate(b: Board) {
+    private fun validate(b: Board, holidaysForYear: (Int) -> Map<LocalDate, HolidayInfo>) {
         fun date(value: String) {
             require(LocalDate.parse(value).year in 1..9999)
         }
@@ -107,8 +123,14 @@ object Archives {
         date(b.anchor)
         require(b.id.isNotBlank() && b.name.isNotBlank())
         val ids = b.duties.map { it.id }.toSet()
-        require(ids.size == b.duties.size && REST in ids && b.workDuties.size >= 2)
+        require(ids.size == b.duties.size && REST in ids && b.workDuties.isNotEmpty())
         require(b.sequence.all { it in ids } && (!b.weekly || b.sequence.size == 7))
+        val places = b.locations
+        require(
+            places.distinctBy { it.label.lowercase() }.size == places.size &&
+                places.none { it == Workplace.TRIP }
+        )
+        b.customPlaces.orEmpty().forEach { require(Workplace.custom(it.label) == it) }
         fun duty(d: Duty) {
             require(
                 d.id.isNotBlank() &&
@@ -125,7 +147,7 @@ object Archives {
                 time(d.end)
             } else require(!d.overnight && d.breakMinutes == 0)
             require(d.valid)
-            d.rule.resolve(LocalDate.now(), null)
+            require(WorkDay.entries.all { d.rule[it] in places })
             d.wake?.let(::time)
             d.punch?.let(::time)
             d.alarms.forEach {
@@ -135,6 +157,7 @@ object Archives {
         }
         fun change(c: Change) {
             duty(c.duty)
+            require(c.place == null || c.place in places || c.place == Workplace.TRIP)
             require(c.attendance == null || !c.duty.off)
             if (c.followDuty) require(c.attendance == null)
             if (c.wholeExtra)
@@ -152,12 +175,15 @@ object Archives {
             date(key)
             change(c)
         }
+        val taken = mutableSetOf<String>()
+        require(b.trades.distinctBy { it.id }.size == b.trades.size)
         b.trades.forEach { t ->
             require(t.id.isNotBlank() && t.person.isNotBlank())
             requireNotNull(t.kind)
             requireNotNull(t.note)
             listOfNotNull(t.first, t.payback).forEach {
                 date(it.date)
+                if (!t.canceled) require(taken.add(it.date))
                 change(it.before)
                 change(it.after)
             }
@@ -167,6 +193,9 @@ object Archives {
             require(listOf(r.hourly, r.overtime, r.allowance).all { it in 0..999999999L })
             require(r.nights.all { it in ids && it != REST })
         }
-        require(b.validate() == null && ShiftScheduler(b).conflict() == null)
+        require(b.validate() == null)
+        val holidays =
+            b.exceptionYears().flatMap { holidaysForYear(it).entries }.associate { it.toPair() }
+        require(ShiftScheduler(b, holidays).conflict() == null)
     }
 }

@@ -278,16 +278,12 @@ class Planner(val activity: MainActivity, val scope: CoroutineScope, start: Libr
                 current.month(m).any { e ->
                     val previous = old.shiftFor(e.date)
                     !e.date.isBefore(today) &&
-                        (old.board.id != current.board.id ||
-                            previous.startsAt != e.startsAt ||
-                            previous.endsAt != e.endsAt ||
-                            previous.place != e.place ||
-                            previous.label != e.label ||
-                            previous.reminderAt != e.reminderAt)
+                        (old.board.id != current.board.id || !e.sameScheduleAs(previous))
                 }
             }
         withContext(Dispatchers.IO) {
-            ReminderScheduler(activity.applicationContext).scheduleNextThirtyDays(true)
+            ReminderScheduler(activity.applicationContext)
+                .scheduleNextThirtyDays(true, previous = old)
         }
     }
 
@@ -296,18 +292,36 @@ class Planner(val activity: MainActivity, val scope: CoroutineScope, start: Libr
             message("上一次操作尚未完成，请稍后重试")
             return
         }
-        if (library.needsSetup || next.current != board) {
-            val problem = next.current.validate() ?: ShiftScheduler(next.current, days).conflict()
-            if (problem != null) {
-                message(problem)
-                return
-            }
-        }
+        val validateCurrent = library.needsSetup || next.current != board
+        val expected = library
         val old = if (library.needsSetup) null else scheduler
         busy = true
         scope.launch {
             try {
-                withContext(Dispatchers.IO) { store.save(next) }
+                if (validateCurrent) {
+                    val known = days
+                    val extras =
+                        withContext(Dispatchers.IO) {
+                            val missing =
+                                next.current.exceptionYears() - known.keys.map { it.year }.toSet()
+                            missing
+                                .flatMap { repo.cachedYear(it).entries }
+                                .associate { it.toPair() }
+                        }
+                    if (extras.isNotEmpty()) days = extras + days
+                    val problem =
+                        next.current.validate() ?: ShiftScheduler(next.current, days).conflict()
+                    if (problem != null) {
+                        message(problem)
+                        return@launch
+                    }
+                }
+                val saved = withContext(Dispatchers.IO) { store.saveIfCurrent(expected, next) }
+                if (!saved) {
+                    message("其他窗口已更新班表，本次未保存。已重新加载最新班表。")
+                    activity.recreate()
+                    return@launch
+                }
                 library = next
                 onSaved()
                 if (dismiss) close()
@@ -393,7 +407,12 @@ fun PlannerApp(p: Planner) {
             p.refreshClock()
         }
     }
-    LaunchedEffect(p.month.year, p.today.year, p.day.year, p.library.needsSetup) {
+    val exceptionYears =
+        remember(p.library, p.draft, p.popup) {
+            val active = if (p.library.needsSetup) emptySet() else p.board.exceptionYears()
+            if (p.popup == Popup.EDIT) active + p.draft?.exceptionYears().orEmpty() else active
+        }
+    LaunchedEffect(p.month.year, p.today.year, p.day.year, p.library.needsSetup, exceptionYears) {
         val years =
             setOf(
                 p.month.year,
@@ -401,13 +420,14 @@ fun PlannerApp(p: Planner) {
                 p.today.year + 1,
                 p.today.year - 1,
                 p.day.year,
+                p.day.year - 1,
                 p.day.year + 1,
-            )
+            ) + exceptionYears
         val dates =
             withContext(Dispatchers.IO) {
                 years.flatMap { p.repo.cachedYear(it).entries }.associate { it.toPair() }
             }
-        p.days = p.days + dates
+        p.days = dates + p.days
         if (!p.library.needsSetup && dates.keys.none { it.year == p.month.year })
             p.refresh(p.month.year)
     }

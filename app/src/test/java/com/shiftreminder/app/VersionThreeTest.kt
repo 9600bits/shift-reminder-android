@@ -184,4 +184,38 @@ class VersionThreeTest {
             Archives.decode(Archives.encode(library, true).inputStream()).boards.single(),
         )
     }
+
+    @Test
+    fun weeklyBackupChecksNightAgainstRealHolidayAndMakeupDay() {
+        val mayDay = LocalDate.of(2026, 5, 1)
+        val makeup = LocalDate.of(2026, 5, 9)
+        val data =
+            mapOf(
+                mayDay to HolidayInfo(mayDay, "劳动节", true),
+                makeup to HolidayInfo(makeup, "补班", false),
+            )
+        val weekdays = Template.WEEKDAYS.create(mayDay)
+        fun backup(before: LocalDate): ByteArray {
+            val original =
+                weekdays.copy(changes = mapOf(before.minusDays(1).toString() to Change(night)))
+            return Archives.encode(Library(listOf(original), original.id), true)
+        }
+        val ok = Archives.decode(backup(mayDay).inputStream()) { data }
+        assertNull(ShiftScheduler(ok.boards.single(), data).conflict())
+        assertTrue(runCatching { Archives.decode(backup(makeup).inputStream()) { data } }.isFailure)
+    }
+
+    @Test
+    fun duplicateActiveTradeDatesAreRejectedButCanceledHistoryIsAllowed() {
+        val first = Trade("小李", Deal.ASK, Leg(start.toString(), Change(day), Change(rest)))
+        val second = first.copy(id = uid(), person = "小王")
+        fun decode(other: Trade): Archive {
+            val original = source.copy(trades = listOf(first, other))
+            return Archives.decode(
+                Archives.encode(Library(listOf(original), original.id), true).inputStream()
+            )
+        }
+        assertTrue(runCatching { decode(second) }.isFailure)
+        assertEquals(2, decode(second.copy(canceled = true)).boards.single().trades.size)
+    }
 }

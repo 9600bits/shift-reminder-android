@@ -48,14 +48,15 @@ open class ShiftWidget : AppWidgetProvider() {
             if (ids.isNotEmpty())
                 manager.updateAppWidget(ids, views(context, scheduler, now.toLocalDate()))
             if (large.isNotEmpty()) {
-                val state = widgetState(scheduler, now)
+                val state =
+                    widgetState(scheduler, now, LargeShiftWidget.canScheduleExactly(context))
                 for ((largeIds, translucent) in large) {
                     manager.updateAppWidget(
                         largeIds,
                         LargeShiftWidget.views(context, scheduler, now, state, translucent),
                     )
                 }
-                LargeShiftWidget.schedule(context, state.nextUpdate)
+                LargeShiftWidget.schedule(context, state.nextUpdate, state.stopTimerAt)
             }
         }
 

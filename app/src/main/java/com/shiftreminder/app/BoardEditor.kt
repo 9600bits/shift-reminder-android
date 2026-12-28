@@ -92,8 +92,7 @@ fun Duties(p: Planner) {
         DutyList(p.board) { editing = it }
     }
     editing?.let { d ->
-        DutyEditor(d, { editing = null }, busy = p.busy) { next ->
-            val b = p.board.edit(next)
+        DutyEditor(p.board, d, { editing = null }, busy = p.busy) { b ->
             val problem = b.validate() ?: ShiftScheduler(b, p.days).conflict()
             if (problem != null) p.message(problem)
             else {
@@ -105,23 +104,28 @@ fun Duties(p: Planner) {
 
 @Composable
 internal fun DutyEditor(
+    source: Board,
     original: Duty,
     close: () -> Unit,
     busy: Boolean = false,
     draftOnly: Boolean = false,
-    save: (Duty) -> Unit,
+    save: (Board) -> Unit,
 ) {
-    var d by remember { mutableStateOf(original) }
+    var board by remember(source, original) { mutableStateOf(source.edit(original)) }
+    val d = board.duty(original.id)
+    fun update(value: Duty) {
+        board = board.edit(value)
+    }
     Sheet(
         "编辑班次",
         close,
-        footer = { Action(if (draftOnly) "应用到班表草稿" else "保存班次", d.valid && !busy) { save(d) } },
+        footer = { Action(if (draftOnly) "应用到班表草稿" else "保存班次", d.valid && !busy) { save(board) } },
     ) {
-        Field("班次名称", d.name) { d = d.copy(name = it.take(12)) }
-        Field("日历简称（1 个字）", d.short) { d = d.copy(short = it.take(1)) }
+        Field("班次名称", d.name) { update(d.copy(name = it.take(12))) }
+        Field("日历简称（1 个字）", d.short) { update(d.copy(short = it.take(1))) }
         FlowRow {
             repeat(7) { i ->
-                IconButton({ d = d.copy(color = i) }) {
+                IconButton({ update(d.copy(color = i)) }) {
                     Box(
                         Modifier.size(28.dp).background(ink(i), CircleShape),
                         contentAlignment = Alignment.Center,
@@ -138,17 +142,11 @@ internal fun DutyEditor(
                 }
             }
         }
-        PairTime(d) { d = it }
+        PairTime(d, ::update)
         Field("班中不计工时的分钟数", if (d.breakMinutes == 0) "" else d.breakMinutes.toString()) {
-            d = d.copy(breakMinutes = it.filter(Char::isDigit).take(4).toIntOrNull() ?: 0)
+            update(d.copy(breakMinutes = it.filter(Char::isDigit).take(4).toIntOrNull() ?: 0))
         }
-        Label("工作地点")
-        Caption("默认到现场上班。开启对应选项可设为居家办公，调休补班日单独设置。")
-        val r = d.rule
-        Toggle("普通工作日", r.regular) { d = d.copy(rule = r.copy(regular = it)) }
-        Toggle("周六和周日", r.weekend) { d = d.copy(rule = r.copy(weekend = it)) }
-        Toggle("节假日及放假期间", r.holiday) { d = d.copy(rule = r.copy(holiday = it)) }
-        Toggle("调休补班日", r.makeup) { d = d.copy(rule = r.copy(makeup = it)) }
+        LocationEditor(board, d) { board = it }
     }
 }
 
@@ -218,7 +216,10 @@ fun BoardEditor(p: Planner) {
                         e.place?.label ?: "—",
                         color = muted,
                         fontSize = 13.sp,
-                        modifier = Modifier.padding(start = 12.dp),
+                        modifier = Modifier.weight(1f).padding(start = 8.dp),
+                        textAlign = androidx.compose.ui.text.style.TextAlign.End,
+                        maxLines = 2,
+                        overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     )
                 }
             }
@@ -276,8 +277,8 @@ fun BoardEditor(p: Planner) {
         }
     }
     editing?.let { d ->
-        DutyEditor(d, { editing = null }, draftOnly = true) {
-            b = b.edit(it)
+        DutyEditor(b, d, { editing = null }, draftOnly = true) {
+            b = it
             editing = null
         }
     }

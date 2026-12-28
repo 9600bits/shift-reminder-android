@@ -339,17 +339,43 @@ private fun namedRoster(rows: List<LineWords>, month: Int?): List<PersonSchedule
         .filter { it.codes.isNotEmpty() }
 }
 
+// Only the first row can start with trailing dates of the previous month. Once
+// the current month has begun, stop at the next rollover, preserving the last week.
+private fun calendarHeaders(rows: List<LineWords>, month: Int?): List<Pair<Int, List<DayMark>>> {
+    val weeks = mutableListOf<Pair<Int, List<DayMark>>>()
+    for ((index, row) in rows.withIndex()) {
+        val dates = row.mapNotNull { w -> dateNumber(w.text, month)?.let { DayMark(it, w) } }
+        if (dates.isEmpty()) continue
+        if (weeks.isNotEmpty()) {
+            val rollover = dates.indexOfFirst { it.day == 1 }
+            if (
+                rollover >= 0 &&
+                    (dates.take(rollover).any { it.day >= 22 } ||
+                        weeks.last().second.lastOrNull()?.day?.let { it >= 22 } == true)
+            ) {
+                val tail = dates.take(rollover)
+                if (tail.isNotEmpty() && tail.zipWithNext().all { (a, b) -> a.day < b.day })
+                    weeks += index to tail
+                // Include an empty boundary so the last day's shift cannot come from another week.
+                if (tail.isEmpty()) weeks += index to emptyList<DayMark>()
+                break
+            }
+        }
+        weeks += index to marks(row, month)
+    }
+    return weeks
+}
+
 private fun calendar(rows: List<LineWords>, month: Int?): PersonSchedule {
     val out = Picks()
-    val header =
-        rows.mapIndexedNotNull { idx, row ->
-            marks(row, month).takeIf { it.isNotEmpty() }?.let { idx to it }
-        }
+    val header = calendarHeaders(rows, month)
+    val pitch =
+        header.map { it.second }.filter { it.size in 2..7 }.maxByOrNull { it.size }?.let(::spacing)
     for ((i, item) in header.withIndex()) {
         val (index, dates) = item
-        if (dates.size > 7) continue
+        if (dates.size !in 1..7) continue
         val next = header.getOrNull(i + 1)?.first ?: rows.size
-        val step = spacing(dates)
+        val step = if (dates.size == 1 && pitch != null) pitch else spacing(dates)
         for (line in rows.subList(index + 1, next)) {
             for (w in
                 line.filter {
@@ -366,10 +392,8 @@ private fun calendar(rows: List<LineWords>, month: Int?): PersonSchedule {
 
 private fun calendarNames(rows: List<LineWords>, month: Int?): List<PersonSchedule> {
     val names = linkedMapOf<String, Picks>()
-    val weeks =
-        rows.mapIndexedNotNull { i, row ->
-            marks(row, month).takeIf { it.size in 1..7 }?.let { i to it }
-        }
+    val headers = calendarHeaders(rows, month)
+    val weeks = headers.filter { it.second.size in 1..7 }
     if (
         weeks.size < 2 ||
             weeks.zipWithNext().any { (a, b) -> a.second.last().day >= b.second.first().day }
@@ -378,7 +402,10 @@ private fun calendarNames(rows: List<LineWords>, month: Int?): List<PersonSchedu
     val pitch = weeks.maxBy { it.second.size }.second.let(::spacing)
     for ((i, week) in weeks.withIndex()) {
         val (index, dates) = week
-        val end = weeks.getOrNull(i + 1)?.first ?: rows.size
+        val end =
+            weeks.getOrNull(i + 1)?.first
+                ?: headers.lastOrNull { it.second.isEmpty() }?.first
+                ?: rows.size
         for (row in rows.subList(index + 1, end)) {
             for (d in dates) {
                 val tokens =
@@ -511,5 +538,11 @@ internal fun scanBase(current: Board?, month: YearMonth): Board {
                 advance = 60,
             )
         }
-    return blank.copy(name = "${month.year}年${month.monthValue}月排班", duties = duties)
+    return blank
+        .copy(
+            name = "${month.year}年${month.monthValue}月排班",
+            duties = duties,
+            customPlaces = current?.customPlaces,
+        )
+        .withUsedPlaces()
 }
